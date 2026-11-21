@@ -1,3 +1,8 @@
+# v1.29.1
+
+- Add **Get Model Filename (Image Saver)** to read the active checkpoint or diffusion model filename from a `MODEL` connection after switches or bypassed nodes. The output can feed Image Saver metadata directly.
+- The video metadata editing examples now use a video you select.
+
 # v1.29.0
 
 - Add **Load Media with Metadata** for images, MP4, and WebM. Preview the media and copy prompts or individual settings from the Table and Text views before running. The loader keeps existing image workflow connections and adds a native VIDEO output with audio.
