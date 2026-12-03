@@ -1,3 +1,19 @@
+# v1.29.2
+
+## Changed
+
+- **Load Media with Metadata** accepts a native `VIDEO` connection, reads its embedded metadata, and passes the video and audio through. The connection takes priority over the file picker.
+- Preserve original image generation tags and saved resource references, including LoRA weights, when loading an image.
+
+## Removed
+
+- Remove the standalone **Read Image Metadata** and **Read Video Metadata** nodes and update the bundled workflows. In existing workflows, replace either node with **Load Media with Metadata** and reconnect its `metadata` output.
+
+## Fixed
+
+- Show a warning when a source has no generation metadata and block downstream metadata inputs while keeping the media available.
+- Use extra node height for the video preview when dragging the resize corner. The metadata panel keeps its height.
+
 # v1.29.1
 
 - Add **Get Model Filename (Image Saver)** to read the active checkpoint or diffusion model filename from a `MODEL` connection after switches or bypassed nodes. The output can feed Image Saver metadata directly.
