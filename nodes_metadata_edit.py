@@ -15,13 +15,13 @@ from typing import Any
 
 from .nodes import Metadata, parse_checkpoint_name_without_extension
 from .nodes_pipe import EditImageSaverPipe, apply_string_edit
-from .saver.image_metadata import edit_parameters, parse_parameters, read_image_metadata
-from .saver.metadata_reader import VIDEO_EXTENSIONS, MissingGenerationMetadata, read_image_tags, read_resource_records, read_video_tags
+from .saver.image_metadata import edit_parameters, parse_parameters
+from .saver.metadata_reader import VIDEO_EXTENSIONS, MissingGenerationMetadata, read_resource_records, read_video_tags
 from .saver.metadata_resources import merge_resources, metadata_choices, remove_references, resource_references, resource_version, selection_values, settings_resources
 from .saver.resource_refs import parse_reference, resource_from_identifier
 from .saver.video import update_edited_generation_tags
 from .utils_civitai import get_civitai_sampler_name
-from .nodes_image_loader import metadata_path, to_saver_metadata, PromptServer
+from .nodes_image_loader import metadata_from_tags, metadata_path, read_image_saver_metadata, PromptServer
 
 EDIT_FIELDS = ("modelname", "positive", "negative", "width", "height", "seed", "steps", "cfg",
                "sampler_name", "scheduler_name", "denoise", "clip_skip")
@@ -204,18 +204,12 @@ def edit_preview_response(payload):
         return 404, {"error": "file not found"}
     try:
         is_video = Path(path).suffix.lower() in VIDEO_EXTENSIONS
-        if is_video or payload.get("reader") == "image":
-            from .nodes_metadata_reader import _metadata_from_tags
-            read_tags = read_video_tags if is_video else read_image_tags
-            metadata = _metadata_from_tags(*read_tags(path))
-        else:
-            metadata = to_saver_metadata(read_image_metadata(path))
+        metadata = metadata_from_tags(*read_video_tags(path)) if is_video else read_image_saver_metadata(path)
         source = metadata
         for changes in edits:
             source = metadata
             metadata = EditMetadata().edit(metadata, **changes)[0]
-        warning = "" if metadata else "No generation metadata was found in this image."
-        return 200, {"source": metadata_choices(source), "result": metadata_choices(metadata), "warning": warning}
+        return 200, {"source": metadata_choices(source), "result": metadata_choices(metadata), "warning": ""}
     except MissingGenerationMetadata as error:
         return 200, {"source": metadata_choices(None), "result": metadata_choices(None), "warning": str(error)}
     except (ValueError, TypeError, OSError) as error:

@@ -19,7 +19,12 @@ from PIL import Image
 from .resource_refs import parse_reference, resource_from_identifier
 
 # Tags as written by Image Saver and ComfyUI. EXIF strings carry them as "<tag>:<value>".
-KNOWN_TAGS = ("parameters", "prompt", "workflow")
+GENERATION_TAG_NAMES = {
+    name.lower(): name for name in (
+        "parameters", "prompt", "workflow", "prompt_original", "workflow_original",
+        "prompt_postprocess", "civitaiResources", "extraMetadata",
+    )
+}
 
 
 @dataclass
@@ -44,14 +49,14 @@ class ImageMetadata:
 def read_tags(image: Image.Image) -> dict[str, str]:
     tags: dict[str, str] = {}
     for key, value in image.info.items():
-        if isinstance(key, str) and key.lower() in KNOWN_TAGS and isinstance(value, str):
-            tags.setdefault(key.lower(), value)
+        if isinstance(key, str) and key.lower() in GENERATION_TAG_NAMES and isinstance(value, str):
+            tags.setdefault(GENERATION_TAG_NAMES[key.lower()], value)
 
     # PNG text chunks after the image data are only read when decoding; check them only if nothing was found
     if not tags and image.format == "PNG":
         for key, value in getattr(image, "text", {}).items():
-            if key.lower() in KNOWN_TAGS:
-                tags.setdefault(key.lower(), value)
+            if key.lower() in GENERATION_TAG_NAMES:
+                tags.setdefault(GENERATION_TAG_NAMES[key.lower()], value)
 
     exif_bytes = image.info.get("exif")
     if exif_bytes:
@@ -72,8 +77,8 @@ def read_tags(image: Image.Image) -> dict[str, str]:
                 value = value.decode("utf-8", errors="replace")
             if isinstance(value, str):
                 key, sep, payload = value.partition(":")
-                if sep and key.lower() in ("prompt", "workflow"):
-                    tags.setdefault(key.lower(), payload)
+                if sep and key.lower() in GENERATION_TAG_NAMES:
+                    tags.setdefault(GENERATION_TAG_NAMES[key.lower()], payload)
     return tags
 
 
@@ -305,6 +310,10 @@ def parse_comfy_graph(prompt_json: str) -> tuple[str, str, dict[str, Any]]:
                 if value is not None:
                     settings[key] = value
                 break
+    width = _resolve(graph, sampler.get("latent_image"), ("width",))
+    height = _resolve(graph, sampler.get("latent_image"), ("height",))
+    if type(width) is int and type(height) is int:
+        settings["Size"] = f"{width}x{height}"
 
     for node in graph.values():
         inputs = node.get("inputs", {}) if isinstance(node, dict) else {}

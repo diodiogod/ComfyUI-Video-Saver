@@ -1,11 +1,10 @@
 import { app } from "../../scripts/app.js";
-
-const readers = new Set(["Image Saver Read Video Metadata", "Image Saver Read Image Metadata", "Load Image with Metadata (Image Saver)"]);
+import { LOADER_ID } from "./load_image_metadata.js";
 
 app.registerExtension({
     name: "ImageSaver.MetadataReaderNotifications",
     beforeRegisterNodeDef(nodeType, nodeData) {
-        if (!readers.has(nodeData.name)) return;
+        if (nodeData.name !== LOADER_ID) return;
         const onExecuted = nodeType.prototype.onExecuted;
         nodeType.prototype.onExecuted = function (output) {
             const result = onExecuted?.apply(this, arguments);

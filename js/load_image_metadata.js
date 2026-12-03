@@ -1,12 +1,13 @@
 import { app } from '../../scripts/app.js'
 import { api } from '../../scripts/api.js'
 
-// Live preview for "Load Media with Metadata (Image Saver)": shows the selected file's generation
+// Live preview for "Load Media with Metadata (Image Saver)": shows the source file's generation
 // metadata without running the workflow, as a table or as the raw A1111 text, both copyable.
 // File content is untrusted: only ever inserted via textContent/value, never as HTML.
 
-const LOADER_ID = "Load Image with Metadata (Image Saver)"; // retain the saved workflow ID
+export const LOADER_ID = "Load Image with Metadata (Image Saver)"; // retain the saved workflow ID
 const FILE_WIDGET = "image";
+export const NO_MEDIA = "(select a file or connect VIDEO)";
 const POLL_MS = 400; // also catches upload, paste, mask editor and workflow loading, which don't all fire callbacks
 const MIN_HEIGHT = 30; // just the button bar
 const PREVIEW_HEIGHT = 280; // reserve the same space for Table and Text; longer content scrolls
@@ -15,7 +16,9 @@ const VIDEO_HEIGHT = 200;
 const STYLE = `
 .isv-meta { display: flex; flex-direction: column; gap: 4px; height: 100%; box-sizing: border-box; font-size: 11px;
   color: var(--input-text, #ddd); }
-.isv-meta-video { flex: none; width: 100%; height: ${VIDEO_HEIGHT}px; object-fit: contain; background: #111; border-radius: 4px; }
+.isv-meta-video { flex: 1; min-height: 0; width: 100%; object-fit: contain; background: #111; border-radius: 4px; }
+.isv-meta-details { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 4px; }
+.isv-meta-video + .isv-meta-details { flex: 0 0 var(--isv-meta-details-height, ${MIN_HEIGHT}px); }
 .isv-meta-bar { display: flex; gap: 4px; align-items: center; flex: none; }
 .isv-meta-bar button { font-size: 11px; padding: 1px 6px; cursor: pointer; border-radius: 4px;
   border: 1px solid var(--border-color, #555); background: var(--comfy-input-bg, #222); color: inherit; }
@@ -67,8 +70,39 @@ function el(tag, className, text) {
     return element;
 }
 
-function videoFile(value) {
+export function videoFile(value) {
     return typeof value === "string" && /\.(?:mp4|webm)(?: \[(?:input|output|temp)\])?$/i.test(value);
+}
+
+export function sourceNode(node, inputName) {
+    const input = node.inputs?.find(input => input.name === inputName);
+    const link = input?.link == null ? null : node.graph?.links?.[input.link];
+    return link ? node.graph.getNodeById(link.origin_id) : null;
+}
+
+function hasVideoLink(node) {
+    return node.inputs?.some(input => input.name === "video" && input.link != null);
+}
+
+// Undefined means no video connection. Null means the connection needs execution.
+export function linkedVideoSource(node) {
+    if (!hasVideoLink(node)) return undefined;
+    const seen = new Set([node]);
+    let upstream = sourceNode(node, "video");
+    while (upstream && !seen.has(upstream)) {
+        seen.add(upstream);
+        const type = upstream.comfyClass ?? upstream.type;
+        if (type === "LoadVideo") return { node: upstream, widget: "file" };
+        if (type === LOADER_ID) {
+            if (!hasVideoLink(upstream)) return { node: upstream, widget: FILE_WIDGET };
+            upstream = sourceNode(upstream, "video");
+        } else if (type === "Reroute") {
+            upstream = sourceNode(upstream, upstream.inputs?.[0]?.name);
+        } else {
+            break;
+        }
+    }
+    return null;
 }
 
 function videoPreviewUrl(value) {
@@ -156,7 +190,9 @@ function createPreview(node, fileWidgetName) {
     const warning = el("div", "isv-meta-warning");
     warning.hidden = true;
     const body = el("div", "isv-meta-body");
-    root.append(bar, warning, body);
+    const details = el("div", "isv-meta-details");
+    details.append(bar, warning, body);
+    root.append(details);
 
     // Let text selection and scrolling work instead of dragging/zooming the canvas
     for (const type of ["pointerdown", "mousedown", "wheel"]) {
@@ -173,6 +209,7 @@ function createPreview(node, fileWidgetName) {
     const tableText = () => (data?.rows ?? []).map(([key, value]) => `${key}: ${value}`).join("\n");
 
     function render() {
+        details.style.setProperty("--isv-meta-details-height", `${data ? PREVIEW_HEIGHT : MIN_HEIGHT}px`);
         tableButton.classList.toggle("active", view() === "table");
         textButton.classList.toggle("active", view() === "text");
         warning.hidden = !data?.warning;
@@ -241,12 +278,14 @@ function createPreview(node, fileWidgetName) {
         player.src = videoPreviewUrl(filename);
     }
 
-    async function update(filename) {
+    let awaitingVideo = false;
+    async function update(filename, requiresExecution) {
         current = filename;
+        awaitingVideo = requiresExecution;
         showVideo(filename);
         const id = ++request;
         if (!filename) {
-            data = null;
+            data = requiresExecution ? { warning: "Connected video metadata is read when the workflow runs." } : null;
             status.textContent = "";
             render();
             return;
@@ -294,16 +333,28 @@ function createPreview(node, fileWidgetName) {
     }
 
     const imageWidget = () => node.widgets?.find((widget) => widget.name === fileWidgetName);
+    let wasConnected = false;
     const timer = setInterval(() => {
-        const value = imageWidget()?.value ?? null;
-        if (value !== current) update(value);
-        if (player) clearNativeImagePreview(node); // an image request started before switching may still finish
+        const source = linkedVideoSource(node);
+        const connected = source !== undefined;
+        const filename = source && !sourceNode(source.node, source.widget)
+            ? source.node.widgets?.find(widget => widget.name === source.widget)?.value : null;
+        const picker = imageWidget();
+        const picked = picker?.value === NO_MEDIA ? null : picker?.value ?? null;
+        const value = connected ? (videoFile(filename) ? filename : null) : picked;
+        const requiresExecution = connected && !value;
+        if (value !== current || requiresExecution !== awaitingVideo) update(value, requiresExecution);
+        if (wasConnected && !connected && picked && !videoFile(picked)) picker.callback?.(picked);
+        wasConnected = connected;
+        if (player || connected) clearNativeImagePreview(node); // an image request started before switching may still finish
         keepLast();
         measure();
     }, POLL_MS);
 
     return {
-        root, attach: (widget) => { previewWidget = widget; }, height: () => contentHeight,
+        root, attach: (widget) => { previewWidget = widget; },
+        minHeight: () => contentHeight,
+        maxHeight: () => player ? undefined : contentHeight,
         stop() {
             request++;
             clearInterval(timer);
@@ -325,8 +376,8 @@ app.registerExtension({
             const preview = createPreview(this, FILE_WIDGET);
             const widget = this.addDOMWidget("metadata_preview", "image_saver_metadata", preview.root, {
                 serialize: false,
-                getMinHeight: () => preview.height(),
-                getMaxHeight: () => preview.height(),
+                getMinHeight: preview.minHeight,
+                getMaxHeight: preview.maxHeight,
             });
             widget.serialize = false; // display only, not a node input
             preview.attach(widget);

@@ -10,14 +10,14 @@ import pytest
 from PIL import Image, features
 from PIL.PngImagePlugin import PngInfo
 
-import comfy
+from comfy_execution.graph_utils import ExecutionBlocker
 import folder_paths
 from image_saver_under_test.nodes import ImageSaver, Metadata
 from image_saver_under_test.nodes import ImageSaverMetadata
-from image_saver_under_test.nodes_image_loader import LoadImageWithMetadata, metadata_response
+from image_saver_under_test.nodes_image_loader import LoadImageWithMetadata, metadata_from_tags, metadata_response
 from image_saver_under_test.nodes_metadata_edit import EditMetadata, edit_preview_response
 from image_saver_under_test import utils_civitai
-from image_saver_under_test.saver.metadata_reader import MissingGenerationMetadata, read_image_tags, read_video_tags, read_resource_records
+from image_saver_under_test.saver.metadata_reader import read_image_tags, read_video_tags, read_resource_records
 from image_saver_under_test.saver.saver import save_image
 from image_saver_under_test.saver.video import build_video_metadata, embed_video_metadata
 
@@ -38,14 +38,6 @@ def reader_module(monkeypatch):
     api.InputImpl = SimpleNamespace(VideoFromFile=lambda path: SimpleNamespace(get_stream_source=lambda: path))
     monkeypatch.setitem(sys.modules, "comfy_api", ModuleType("comfy_api"))
     monkeypatch.setitem(sys.modules, "comfy_api.latest", api)
-    graph_utils = ModuleType("comfy_execution.graph_utils")
-    graph_utils.ExecutionBlocker = type("ExecutionBlocker", (), {"__init__": lambda self, message: setattr(self, "message", message)})
-    monkeypatch.setitem(sys.modules, "comfy_execution", ModuleType("comfy_execution"))
-    monkeypatch.setitem(sys.modules, "comfy_execution.graph_utils", graph_utils)
-    samplers = ModuleType("comfy.samplers")
-    samplers.KSampler = SimpleNamespace(SAMPLERS=["euler", "dpmpp_2m"], SCHEDULERS=["normal", "karras"])
-    monkeypatch.setitem(sys.modules, "comfy.samplers", samplers)
-    monkeypatch.setattr(comfy, "samplers", samplers, raising=False)
     module_name = "image_saver_under_test.nodes_metadata_reader"
     monkeypatch.delitem(sys.modules, module_name, raising=False)
     module = importlib.import_module(module_name)
@@ -76,10 +68,10 @@ def test_native_video_input_yields_real_saver_metadata_and_individual_fields(rea
         def get_components(self):
             pytest.fail("Reading metadata must not decode image/audio components")
 
-    result = reader_module.ImageSaverReadVideoMetadata.execute(video=LoadedVideo())
-    assert len(result.result) == 1, "Media readers must expose only METADATA; use the expander for individual fields"
-    metadata = result.result[0]
-    positive, negative, hashes, params = metadata.positive, metadata.negative, metadata.final_hashes, metadata.a111_params
+    video = LoadedVideo()
+    _, _, metadata, positive, negative, output = LoadImageWithMetadata().load_image("ignored.png", video)
+    assert output is video
+    hashes, params = metadata.final_hashes, metadata.a111_params
     assert isinstance(metadata, Metadata)
     assert positive == "ABCD original"
     assert negative == "blurry"
@@ -92,19 +84,6 @@ def test_native_video_input_yields_real_saver_metadata_and_individual_fields(rea
                         "dpmpp_2m", "karras", 1.0, 0, hashes, params)
 
 
-def test_file_picker_uses_comfyui_path_resolver(reader_module, source_video, monkeypatch):
-    requested = []
-
-    def resolve(file):
-        requested.append(file)
-        return str(source_video)
-
-    monkeypatch.setattr(folder_paths, "get_annotated_filepath", resolve, raising=False)
-    result = reader_module.ImageSaverReadVideoMetadata.execute(file="source.mp4").result
-    assert requested == ["source.mp4"]
-    assert result[0].source_metadata_tags["parameters"] == PARAMETERS
-
-
 def test_combined_loader_previews_video_and_keeps_legacy_output_indexes(reader_module, source_video, monkeypatch):
     root = source_video.parent
     monkeypatch.setattr(folder_paths, "get_input_directory", lambda: str(root), raising=False)
@@ -114,8 +93,8 @@ def test_combined_loader_previews_video_and_keeps_legacy_output_indexes(reader_m
     assert loader.VALIDATE_INPUTS(source_video.name) is True
     assert loader.VALIDATE_INPUTS("missing.webm") != True
     pixels, mask, metadata, positive, negative, video = loader.load_image(source_video.name)
-    assert isinstance(pixels, reader_module.ExecutionBlocker)
-    assert isinstance(mask, reader_module.ExecutionBlocker)
+    assert isinstance(pixels, ExecutionBlocker)
+    assert isinstance(mask, ExecutionBlocker)
     assert (positive, negative, metadata.a111_params) == ("ABCD original", "blurry", PARAMETERS)
     assert video.get_stream_source() == str(source_video)
     status, preview = metadata_response(source_video.name)
@@ -125,16 +104,35 @@ def test_combined_loader_previews_video_and_keeps_legacy_output_indexes(reader_m
     assert ("Video size", "16x16") in preview["rows"]
 
 
+def test_combined_loader_prefers_connected_video_and_passes_it_through(reader_module, source_video, monkeypatch):
+    monkeypatch.setattr(folder_paths, "get_annotated_filepath",
+                        lambda file: pytest.fail(f"The picker must be ignored when VIDEO is connected: {file}"),
+                        raising=False)
+    video = SimpleNamespace(get_stream_source=lambda: str(source_video))
+    loader = LoadImageWithMetadata()
+    assert loader.VALIDATE_INPUTS("missing.png", video=None) is True
+    assert loader.IS_CHANGED("missing.png", video=None) is None
+    pixels, mask, metadata, positive, negative, output = loader.load_image("missing.png", video)
+    assert output is video
+    assert isinstance(pixels, ExecutionBlocker)
+    assert isinstance(mask, ExecutionBlocker)
+    assert (positive, negative, metadata.a111_params) == ("ABCD original", "blurry", PARAMETERS)
+
+
 def test_combined_loader_preserves_video_when_generation_metadata_is_missing(reader_module, source_video, monkeypatch):
     plain = embed_video_metadata(source_video, {"workflow": "{}"})
     root = source_video.parent
     monkeypatch.setattr(folder_paths, "get_input_directory", lambda: str(root), raising=False)
     monkeypatch.setattr(folder_paths, "get_annotated_filepath", lambda file: str(root / file), raising=False)
     result = LoadImageWithMetadata().load_image(os.path.basename(plain))
-    assert isinstance(result["result"][2], reader_module.ExecutionBlocker)
+    assert isinstance(result["result"][2], ExecutionBlocker)
     assert result["result"][5].get_stream_source() == str(plain)
     assert "No generation metadata" in result["ui"]["metadata_warning"][0]
     assert "No generation metadata" in metadata_response(os.path.basename(plain))[1]["warning"]
+    connected = LoadImageWithMetadata().load_image("missing.png", result["result"][5])
+    assert connected["result"][5] is result["result"][5]
+    assert isinstance(connected["result"][2], ExecutionBlocker)
+    assert connected["ui"] == result["ui"]
 
 
 def test_edit_video_preview_and_remux_update_all_resource_tags(reader_module, source_video, monkeypatch):
@@ -152,7 +150,7 @@ def test_edit_video_preview_and_remux_update_all_resource_tags(reader_module, so
     root = source_video.parent
     monkeypatch.setattr(folder_paths, "get_input_directory", lambda: str(root), raising=False)
     monkeypatch.setattr(folder_paths, "get_annotated_filepath", lambda file: str(root / file), raising=False)
-    original = reader_module.ImageSaverReadVideoMetadata.execute(file=os.path.basename(source)).result[0]
+    original = LoadImageWithMetadata().load_image(os.path.basename(source))[2]
     assert EditMetadata().edit(original)[0] is original
     changes = {"positive": "Edited video", "seed": 99, "remove_resources": '["civitai:102"]',
                "additional_hashes": "urn:air:sdxl:lora:civitai:13@103:0.8"}
@@ -164,7 +162,7 @@ def test_edit_video_preview_and_remux_update_all_resource_tags(reader_module, so
     processing_workflow = {"nodes": [{"id": 99, "type": "Resize"}]}
     output = embed_video_metadata(source, build_video_metadata(edited, {}, {"workflow": processing_workflow}))
     tags, width, height = read_video_tags(output)
-    reloaded = reader_module._metadata_from_tags(tags, width, height)
+    reloaded = metadata_from_tags(tags, width, height)
     assert reloaded.positive == "Edited video" and reloaded.seed == 99
     assert "@102" not in tags["prompt"]
     assert [(r["modelVersionId"], r["weight"]) for r in read_resource_records(tags)] == [(103, 0.8)]
@@ -176,77 +174,49 @@ def test_edit_video_preview_and_remux_update_all_resource_tags(reader_module, so
     assert original.a111_params == PARAMETERS
 
 
-def test_reader_cache_invalidates_when_source_is_replaced(reader_module, source_video, monkeypatch):
+def test_video_picker_cache_invalidates_when_source_is_replaced(source_video, monkeypatch):
+    monkeypatch.setattr(folder_paths, "get_input_directory", lambda: str(source_video.parent), raising=False)
     monkeypatch.setattr(folder_paths, "get_annotated_filepath", lambda _: str(source_video), raising=False)
-    before = reader_module.ImageSaverReadVideoMetadata.fingerprint_inputs(file="source.mp4")
+    before = LoadImageWithMetadata.IS_CHANGED("source.mp4")
     stat = source_video.stat()
     os.utime(source_video, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1000000))
-    after = reader_module.ImageSaverReadVideoMetadata.fingerprint_inputs(file="source.mp4")
+    after = LoadImageWithMetadata.IS_CHANGED("source.mp4")
     assert before != after
 
 
-def test_reader_requires_a_source_and_validates_file_format(reader_module, tmp_path, monkeypatch):
-    with pytest.raises(ValueError, match="Select a source"):
-        reader_module.ImageSaverReadVideoMetadata.execute()
-    monkeypatch.setattr(folder_paths, "get_annotated_filepath", lambda _: str(tmp_path / "source.png"), raising=False)
-    with pytest.raises(ValueError, match="MP4 or WebM"):
-        reader_module.ImageSaverReadVideoMetadata.execute(file="source.png")
-
-
-@pytest.mark.parametrize("reader_name,read_tags", [
-    ("ImageSaverReadVideoMetadata", "read_video_tags"),
-    ("ImageSaverReadImageMetadata", "read_image_tags"),
-])
-def test_missing_metadata_blocks_downstream_and_reports_warning_without_raising(reader_module, tmp_path, monkeypatch, reader_name, read_tags):
-    message = "No generation metadata was found. Use a source saved with metadata enabled."
-
-    def missing(_):
-        raise MissingGenerationMetadata(message)
-
-    monkeypatch.setattr(reader_module, read_tags, missing)
-    file = "plain.mp4" if "Video" in reader_name else "plain.png"
-    monkeypatch.setattr(folder_paths, "get_annotated_filepath", lambda _: str(tmp_path / file), raising=False)
-    output = getattr(reader_module, reader_name).execute(file=file)
-    assert len(output.result) == 1
-    assert type(output.result[0]).__name__ == "ExecutionBlocker"
-    assert output.result[0].message is None, "Missing metadata must not trigger ComfyUI's execution_error path"
-    assert output.ui == {"metadata_warning": [message]}
-
-
 @pytest.mark.parametrize("extension", IMAGE_FORMATS)
-def test_image_reader_returns_only_metadata_and_uses_shared_expander(reader_module, tmp_path, monkeypatch, extension):
+def test_image_loader_recovers_metadata_for_the_shared_expander(reader_module, tmp_path, monkeypatch, extension):
     file = tmp_path / f"source.{extension}"
     save_image(Image.new("RGB", (16, 16)), str(file), extension, 95, True, False,
                PARAMETERS, {"1": {"class_type": "CustomGeneration"}}, {"workflow": {"nodes": []}}, True)
     monkeypatch.setattr(folder_paths, "get_annotated_filepath", lambda _: str(file), raising=False)
-    output = reader_module.ImageSaverReadImageMetadata.execute(file=file.name)
-    assert len(output.result) == 1
-    metadata = output.result[0]
+    metadata = LoadImageWithMetadata().load_image(file.name)[2]
     assert isinstance(metadata, Metadata)
     assert metadata.positive == "ABCD original"
-    assert metadata.final_hashes == "model:ABCDEF1234"
+    assert metadata.final_hashes.endswith(":ABCDEF1234")
     assert reader_module.ReadImageSaverMetadata.execute(metadata).result[5:10] == (123456, 24, 5.5, "dpmpp_2m", "karras")
 
 
 @pytest.mark.parametrize("extension", IMAGE_FORMATS)
-def test_plain_image_is_an_expected_warning(reader_module, tmp_path, monkeypatch, extension):
+def test_plain_image_is_an_expected_warning(tmp_path, monkeypatch, extension):
     file = tmp_path / f"plain.{extension}"
     Image.new("RGB", (8, 8)).save(file)
     monkeypatch.setattr(folder_paths, "get_annotated_filepath", lambda _: str(file), raising=False)
-    output = reader_module.ImageSaverReadImageMetadata.execute(file=file.name)
-    assert output.result[0].message is None
-    assert "No generation metadata" in output.ui["metadata_warning"][0]
+    output = LoadImageWithMetadata().load_image(file.name)
+    assert isinstance(output["result"][2], ExecutionBlocker)
+    assert output["result"][2].message is None
+    assert "No generation metadata" in output["ui"]["metadata_warning"][0]
 
 
-def test_corrupt_files_are_not_misreported_as_missing_metadata(reader_module, tmp_path, monkeypatch):
+def test_corrupt_files_are_not_misreported_as_missing_metadata(tmp_path, monkeypatch):
     file = tmp_path / "corrupt.png"
     file.write_text("not an image")
     monkeypatch.setattr(folder_paths, "get_annotated_filepath", lambda _: str(file), raising=False)
     with pytest.raises(Image.UnidentifiedImageError):
-        reader_module.ImageSaverReadImageMetadata.execute(file=file.name)
+        LoadImageWithMetadata().load_image(file.name)
 
 
-def test_native_png_graph_without_parameters_can_be_expanded(reader_module, tmp_path, monkeypatch):
+def test_native_png_graph_without_parameters_can_be_expanded(tmp_path, monkeypatch):
     file = tmp_path / "native.png"
     graph = {
         "1": {"class_type": "CLIPTextEncode", "inputs": {"text": "original graph prompt"}},
@@ -259,7 +229,7 @@ def test_native_png_graph_without_parameters_can_be_expanded(reader_module, tmp_
     info.add_text("prompt", json.dumps(graph))
     Image.new("RGB", (16, 16)).save(file, pnginfo=info)
     monkeypatch.setattr(folder_paths, "get_annotated_filepath", lambda _: str(file), raising=False)
-    metadata = reader_module.ImageSaverReadImageMetadata.execute(file=file.name).result[0]
+    metadata = LoadImageWithMetadata().load_image(file.name)[2]
     assert metadata.positive == "original graph prompt"
     assert metadata.negative == "blurry"
     assert metadata.seed == 42
@@ -269,7 +239,7 @@ def test_native_png_graph_without_parameters_can_be_expanded(reader_module, tmp_
 
 
 @pytest.mark.parametrize("extension", IMAGE_FORMATS)
-def test_image_read_save_roundtrip_preserves_source_prompt_and_parameters(reader_module, tmp_path, monkeypatch, extension):
+def test_image_read_save_roundtrip_preserves_source_prompt_and_parameters(tmp_path, monkeypatch, extension):
     source = tmp_path / f"source.{extension}"
     original_prompt = {"1": {"class_type": "OriginalGeneration", "inputs": {"seed": 123456}}}
     original_workflow = {"nodes": [{"id": 1, "type": "OriginalGeneration"}]}
@@ -278,7 +248,7 @@ def test_image_read_save_roundtrip_preserves_source_prompt_and_parameters(reader
                PARAMETERS, original_prompt, {"workflow": original_workflow}, True)
     monkeypatch.setattr(folder_paths, "get_annotated_filepath", lambda _: str(source), raising=False)
     monkeypatch.setattr(folder_paths, "output_directory", str(tmp_path))
-    metadata = reader_module.ImageSaverReadImageMetadata.execute(file=source.name).result[0]
+    metadata = LoadImageWithMetadata().load_image(source.name)[2]
     image = SimpleNamespace(cpu=lambda: SimpleNamespace(numpy=lambda: np.zeros((32, 32, 3))))
     names = ImageSaver.save_images([image], "processed", extension, "", 95, True, False,
                                   {"99": {"class_type": "UpscaleImage"}}, {"workflow": processing_workflow},
@@ -289,26 +259,6 @@ def test_image_read_save_roundtrip_preserves_source_prompt_and_parameters(reader
     assert json.loads(tags["prompt"]) == original_prompt
     assert json.loads(tags["workflow"]) == processing_workflow
     assert json.loads(tags["workflow_original"]) == original_workflow
-
-
-@pytest.mark.parametrize("reader_name", ["ImageSaverReadVideoMetadata", "ImageSaverReadImageMetadata"])
-@pytest.mark.parametrize("intermediate_supported", [False, True], ids=["older-v3", "current-v3"])
-def test_reader_schema_supports_older_and_current_v3(reader_module, tmp_path, monkeypatch, reader_name, intermediate_supported):
-    def older_schema(*, node_id, display_name, category, description, search_aliases, inputs, outputs):
-        return SimpleNamespace(node_id=node_id, outputs=outputs, has_intermediate_output=False)
-
-    def current_schema(*, node_id, display_name, category, description, search_aliases, inputs, outputs, has_intermediate_output=False):
-        return SimpleNamespace(node_id=node_id, outputs=outputs, has_intermediate_output=has_intermediate_output)
-
-    monkeypatch.setattr(reader_module.io, "Schema", current_schema if intermediate_supported else older_schema, raising=False)
-    monkeypatch.setattr(reader_module.io, "Combo", SimpleNamespace(Input=lambda *args, **kwargs: None), raising=False)
-    monkeypatch.setattr(reader_module.io, "Video", SimpleNamespace(Input=lambda *args, **kwargs: None), raising=False)
-    monkeypatch.setattr(reader_module.io, "UploadType", SimpleNamespace(video="video", image="image"), raising=False)
-    monkeypatch.setattr(reader_module.io, "Custom", lambda _: SimpleNamespace(Output=lambda *args, **kwargs: None), raising=False)
-    monkeypatch.setattr(folder_paths, "get_input_directory", lambda: str(tmp_path), raising=False)
-    schema = getattr(reader_module, reader_name).define_schema()
-    assert len(schema.outputs) == 1
-    assert schema.has_intermediate_output is intermediate_supported
 
 
 @pytest.mark.parametrize("storage", ["parameters", "container_tag", "extraMetadata"])
@@ -325,7 +275,7 @@ def test_expander_hashes_carries_id_only_resources_and_weights(reader_module, st
         tags["civitaiResources"] = json.dumps(resources)
     else:
         tags["extraMetadata"] = json.dumps({"civitaiResources": resources})
-    metadata = reader_module._metadata_from_tags(tags, 832, 480)
+    metadata = metadata_from_tags(tags, 832, 480)
     output = reader_module.ReadImageSaverMetadata.execute(metadata).result
     assert len(output) == 14
     entries = ImageSaver.parse_manual_hashes(output[12], set(), False)
@@ -336,7 +286,7 @@ def test_expander_hashes_carries_id_only_resources_and_weights(reader_module, st
 
 def test_expander_exposes_resources_from_existing_metadata_node_without_source_tags(reader_module):
     resources = [{"modelVersionId": 456, "type": "lora", "weight": 0.8}]
-    metadata = reader_module._metadata_from_tags({"parameters": PARAMETERS + ", Civitai resources: " + json.dumps(resources)}, 16, 16)
+    metadata = metadata_from_tags({"parameters": PARAMETERS + ", Civitai resources: " + json.dumps(resources)}, 16, 16)
     metadata.source_metadata_tags = None
     output = reader_module.ReadImageSaverMetadata.execute(metadata).result
     entries = ImageSaver.parse_manual_hashes(output[12], set(), False)
@@ -371,7 +321,7 @@ def test_reader_export_plus_extra_hash_writes_new_prompt_and_all_resources(reade
                original, {}, {"workflow": {"nodes": []}}, True)
     monkeypatch.setattr(folder_paths, "get_annotated_filepath", lambda _: str(source), raising=False)
     monkeypatch.setattr(folder_paths, "output_directory", str(tmp_path))
-    recovered = reader_module.ImageSaverReadImageMetadata.execute(file=source.name).result[0]
+    recovered = LoadImageWithMetadata().load_image(source.name)[2]
     export = reader_module.ReadImageSaverMetadata.execute(recovered).result[12]
     calls = []
 
@@ -391,9 +341,9 @@ def test_reader_export_plus_extra_hash_writes_new_prompt_and_all_resources(reade
     names = ImageSaver.save_images([image], "upscaled", extension, "", 95, True, False,
                                   {}, {"workflow": {"nodes": []}}, False, True, 0, "%Y", metadata)
     tags, _, _ = read_image_tags(str(tmp_path / names[0]))
-    result = reader_module._metadata_from_tags(tags, 32, 32)
+    result = metadata_from_tags(tags, 32, 32)
     output = reader_module.ReadImageSaverMetadata.execute(result).result
-    resources = {r["modelVersionId"]: r for r in reader_module.read_resource_records(tags) if "modelVersionId" in r}
+    resources = {r["modelVersionId"]: r for r in read_resource_records(tags) if "modelVersionId" in r}
     exported = ImageSaver.parse_manual_hashes(output[12], set(), False)
     assert result.positive == "New upscale prompt"
     assert result.negative == "New negative"
@@ -416,7 +366,7 @@ def test_graph_only_airs_and_saved_lora_hash_weights_are_exported(reader_module)
             "3": {"class_type": "LoraLoader", "inputs": {"lora_name": "local-style.safetensors", "strength_model": 0.8}},
         }),
     }
-    metadata = reader_module._metadata_from_tags(tags, 16, 16)
+    metadata = metadata_from_tags(tags, 16, 16)
     export = reader_module.ReadImageSaverMetadata.execute(metadata).result[12]
     entries = ImageSaver.parse_manual_hashes(export, set(), True)
     assert entries["civitai:101"][2] == "urn:air:sdxl:checkpoint:civitai:11@101"
@@ -434,7 +384,7 @@ def test_unresolved_weighted_hash_survives_save_and_reexport(reader_module, tmp_
     save_image(Image.new("RGB", (16, 16)), str(file), extension, 95, True, False,
                metadata.a111_params, None, None, False)
     monkeypatch.setattr(folder_paths, "get_annotated_filepath", lambda _: str(file), raising=False)
-    recovered = reader_module.ImageSaverReadImageMetadata.execute(file=file.name).result[0]
+    recovered = LoadImageWithMetadata().load_image(file.name)[2]
     refs = reader_module.ReadImageSaverMetadata.execute(recovered).result[12]
     entries = ImageSaver.parse_manual_hashes(refs, set(), download)
     assert entries["LORA:local-style"] == (None, 0.65, "DEADBEEF12")

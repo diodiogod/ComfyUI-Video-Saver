@@ -70,9 +70,12 @@ def test_node_outputs_image_and_saver_metadata(dirs):
 
 def test_node_without_metadata_still_loads_image(dirs):
     png(dirs / "plain.png")
-    image, _, metadata, positive, negative, _ = LoadImageWithMetadata().load_image("plain.png")
+    result = LoadImageWithMetadata().load_image("plain.png")
+    image, _, metadata, positive, negative, _ = result["result"]
     assert image == "IMAGE:plain.png"
-    assert (metadata, positive, negative) == (None, "", "")
+    assert isinstance(metadata, ExecutionBlocker) and metadata.message is None
+    assert (positive, negative) == ("", "")
+    assert "saved with metadata enabled" in result["ui"]["metadata_warning"][0]
 
 
 def test_picker_lists_video_and_retains_image_upload_behavior(dirs):

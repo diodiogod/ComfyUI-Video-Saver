@@ -9,23 +9,14 @@ import re
 from typing import Any
 
 import av
-import piexif
-import piexif.helper
 from PIL import Image
 
+from .image_metadata import GENERATION_TAG_NAMES, read_tags
 from .video import MAX_METADATA_VALUE_BYTES, extract_json_after
 from .resource_refs import export_resource_references, parse_reference, resource_from_identifier
 
 
 VIDEO_EXTENSIONS = {".mp4", ".webm"}
-GENERATION_TAG_NAMES = {
-    name.lower(): name for name in (
-        "parameters", "prompt", "workflow", "prompt_original", "workflow_original",
-        "prompt_postprocess", "civitaiResources", "extraMetadata",
-    )
-}
-
-
 class MissingGenerationMetadata(ValueError):
     """A valid media file has no generation information to recover."""
 
@@ -77,25 +68,7 @@ def read_video_tags(source) -> tuple[dict[str, str], int, int]:
 def read_image_tags(source) -> tuple[dict[str, str], int, int]:
     """Read PNG text and JPEG/WebP/AVIF EXIF written by Image Saver or ComfyUI."""
     with Image.open(source) as image:
-        tags = {
-            GENERATION_TAG_NAMES[key.lower()]: value for key, value in image.info.items()
-            if key.lower() in GENERATION_TAG_NAMES and isinstance(value, str)
-        }
-        exif_bytes = image.info.get("exif")
-        if exif_bytes:
-            exif = piexif.load(exif_bytes)
-            comment = exif.get("Exif", {}).get(piexif.ExifIFD.UserComment)
-            if comment:
-                tags.setdefault("parameters", piexif.helper.UserComment.load(comment))
-            for value in exif.get("0th", {}).values():
-                if isinstance(value, bytes):
-                    value = value.decode("utf-8", errors="replace")
-                if not isinstance(value, str):
-                    continue
-                key, separator, payload = value.partition(":")
-                name = GENERATION_TAG_NAMES.get(key.lower())
-                if separator and name:
-                    tags.setdefault(name, payload)
+        tags = read_tags(image)
         _check_generation_tags(tags, "image")
         return tags, image.width, image.height
 

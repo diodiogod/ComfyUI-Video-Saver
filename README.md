@@ -46,9 +46,11 @@ The companion [Civitai Video Metadata Assistant](https://github.com/diodiogod/Ci
 
 Try the [Video Upscaling — Preserve or Edit Metadata example](./example_workflows/video-upscale-preserve-or-edit-metadata.json). This is a metadata wiring example: its 2x resize only enlarges the frames, with no sampler or denoising pass. For diffusion upscaling, replace that section with your own sampling/denoising workflow. It preserves original metadata by default and includes an optional branch for new prompts/settings and carried resource references. See the [example instructions](./example_workflows/README.md) before running it.
 
-Use **Load Media with Metadata** to open an image or an MP4/WebM. It displays the image or a playable video with copyable Table and Text views before you run the workflow. Images provide `image` and `mask`. Videos provide native `video` with audio. Both provide saved `metadata` and recovered prompts. The old **Load Image with Metadata** node ID remains valid for saved workflows.
+Use **Load Media with Metadata** to open an image or an MP4/WebM. It displays the image or a playable video with copyable Table and Text views before you run the workflow. Images provide `image` and `mask`. Videos provide native `video` with audio. Both provide saved `metadata` and recovered prompts. You can also connect an existing native `VIDEO` to read its metadata and pass it through. This input takes priority over the file picker. The old **Load Image with Metadata** node ID remains valid for saved workflows.
 
-Connect `metadata` to **Image Saver Simple**, **Save Native Video**, or **Add Metadata to VHS Video** to carry saved generation information through processing. **Image Saver — Read Video Metadata** is also available when another node already supplies the original native `VIDEO`. For VHS, select the same source in the metadata loader and your VHS loader.
+Connect `metadata` to **Image Saver Simple**, **Save Native Video**, or **Add Metadata to VHS Video** to carry saved generation information through processing. Use **Expand Image Saver Metadata** for individual fields. For VHS, select the same source in the metadata loader and your VHS loader.
+
+If a workflow uses **Read Image Metadata** or **Read Video Metadata**, replace that node with **Load Media with Metadata** and reconnect its `metadata` output.
 
 Video metadata comes directly from the container, without decoding the frames, hashing model files, or contacting Civitai. The output video's resolution can change while its metadata continues to describe the original generation.
 

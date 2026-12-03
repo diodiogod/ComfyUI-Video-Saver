@@ -5,7 +5,13 @@ const vm = require('node:vm');
 const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../js/metadata_editor.js'), 'utf8')
   .replace(/^import .*$/gm, '').replace(/^export /gm, '');
-const context = { app: { registerExtension() {} }, api: {} };
+const loader = fs.readFileSync(path.join(__dirname, '../js/load_image_metadata.js'), 'utf8')
+  .replace(/^import .*$/gm, '').replace(/^export /gm, '');
+const app = { registerExtension() {} };
+const loaderContext = { app };
+const { linkedVideoSource, LOADER_ID, NO_MEDIA, sourceNode, videoFile } =
+  vm.runInNewContext(loader + '\n({ linkedVideoSource, LOADER_ID, NO_MEDIA, sourceNode, videoFile })', loaderContext);
+const context = { app, api: {}, linkedVideoSource, LOADER_ID, NO_MEDIA, sourceNode, videoFile };
 vm.createContext(context);
 vm.runInContext(source, context);
 
@@ -35,11 +41,11 @@ test('unknown computed inputs require execution instead of inventing a preview v
   assert.throws(() => context.previewRequest(nodes[2]), /Run the workflow/);
 });
 
-test('video preview follows the connected native loader rather than the picker', () => {
+test('video preview follows the native loader connected to Load Media with Metadata', () => {
   const nodes = graph([
     { id: 1, type: 'LoadVideo', widgets: [{ name: 'file', value: 'native.mp4' }] },
-    { id: 2, type: 'Image Saver Read Video Metadata', inputs: [{ name: 'video', link: 1 }],
-      widgets: [{ name: 'file', value: 'picker.webm' }] },
+    { id: 2, type: LOADER_ID, inputs: [{ name: 'video', link: 1 }],
+      widgets: [{ name: 'image', value: 'picker.webm' }] },
     { id: 3, type: 'Edit Metadata (Image Saver)', inputs: [{ name: 'metadata', link: 2 }], widgets: [] },
   ], { 1: { origin_id: 1 }, 2: { origin_id: 2 } });
   assert.equal(context.previewRequest(nodes[2]).filename, 'native.mp4');
@@ -102,7 +108,8 @@ function editorHarness() {
   const result = { source: { resources: [{ value: 'civitai:101', label: 'Original model' }], settings: [] },
     result: { resources: [{ value: 'civitai:101' }], parameters: 'Executed prompt', rows: [['Positive', 'Executed prompt']] }, warning: '' };
   const api = { fetchApi: async () => ({ ok: true, json: async () => result }) };
-  const ctx = { app: { registerExtension() {} }, api, document: { createElement: tag => new Element(tag) },
+  const ctx = { app: { registerExtension() {} }, api, linkedVideoSource, LOADER_ID, NO_MEDIA, sourceNode, videoFile,
+    document: { createElement: tag => new Element(tag) },
     AbortController, setInterval(callback) { poll = callback; return 1; }, clearInterval() {} };
   vm.createContext(ctx);
   vm.runInContext(source, ctx);

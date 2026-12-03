@@ -1,15 +1,18 @@
 """Load an image or native video and preview its saved generation metadata."""
 import asyncio
+import json
 import os
 from typing import Any
 
 import folder_paths
+from comfy_execution.graph_utils import ExecutionBlocker
 from nodes import LoadImage
 
 from .nodes import Metadata
-from .saver.image_metadata import ImageMetadata, display_rows, metadata_for_display, read_image_metadata
-from .saver.metadata_reader import VIDEO_EXTENSIONS, MissingGenerationMetadata, read_resource_records, read_video_tags
+from .saver.image_metadata import ImageMetadata, display_rows, metadata_for_display
+from .saver.metadata_reader import VIDEO_EXTENSIONS, MissingGenerationMetadata, metadata_fields, read_image_tags, read_resource_records, read_video_tags
 from .saver.metadata_resources import references_from_settings
+from .saver.resource_refs import export_resource_references
 from .utils_civitai import CIVITAI_SAMPLER_MAP
 
 try:
@@ -20,6 +23,7 @@ except Exception:  # outside ComfyUI (tests)
 
 # "DPM++ 2M" -> "dpmpp_2m" (for duplicates like UniPC the last entry wins, which is fine)
 COMFY_SAMPLER_NAMES = {display: name for name, display in CIVITAI_SAMPLER_MAP.items()}
+NO_MEDIA = "(select a file or connect VIDEO)"
 
 
 def split_sampler(sampler: str, scheduler: str = "") -> tuple[str, str]:
@@ -47,16 +51,29 @@ def _number(value: Any, kind: type, default):
         return default
 
 
-def saver_hashes(modelname: str, settings: dict[str, Any]) -> str:
-    """The "Model hash" and "Hashes" entries as a comma-separated list for additional_hashes ("name:HASH").
-    Includes Civitai version IDs/AIRs and saved weights as reusable references."""
-    return references_from_settings(settings)
+def metadata_from_tags(tags, width, height) -> Metadata:
+    fields = metadata_fields(tags, width, height)
+    name = fields["sampler_name"]
+    for sampler, display in CIVITAI_SAMPLER_MAP.items():
+        if name == display or name in (f"{display} Karras", f"{display} Exponential"):
+            fields["sampler_name"] = sampler
+            if name.endswith(" Karras"):
+                fields["scheduler_name"] = "karras"
+            elif name.endswith(" Exponential"):
+                fields["scheduler_name"] = "exponential"
+            break
+    return Metadata(**fields)
 
 
-def to_saver_metadata(metadata: ImageMetadata) -> Metadata | None:
+def read_image_saver_metadata(path: str) -> Metadata:
+    tags, width, height = read_image_tags(path)
+    metadata = metadata_for_display(tags, width, height)
     if metadata.source == "none":
-        return None
+        return metadata_from_tags(tags, width, height)
     settings = metadata.settings
+    resources = read_resource_records(tags)
+    if resources and not tags.get("civitaiResources"):
+        tags["civitaiResources"] = json.dumps(resources, ensure_ascii=False)
     sampler_name, scheduler_name = split_sampler(str(settings.get("Sampler", "")),
                                                  str(settings.get("Schedule type", settings.get("Scheduler", ""))))
     size = str(settings.get("Size", ""))
@@ -80,7 +97,8 @@ def to_saver_metadata(metadata: ImageMetadata) -> Metadata | None:
         ckpt_path="",
         # Written unchanged by the savers, so a re-saved image keeps the original parameters and resources
         a111_params=metadata.parameters if metadata.source == "parameters" else "",
-        final_hashes=saver_hashes(modelname, settings),
+        final_hashes=export_resource_references(resources, references_from_settings(settings)),
+        source_metadata_tags=tags,
     )
 
 
@@ -88,9 +106,10 @@ def metadata_warning(filename: str, metadata: ImageMetadata) -> str:
     if metadata.source == "parameters":
         return ""
     if metadata.source == "workflow":
-        return ("No A1111 parameters in this file: values were read from the embedded ComfyUI workflow (best effort). "
-                "A saver connected to the metadata output writes no parameters.")
-    warning = "No generation metadata found in this file."
+        return "No A1111 parameters in this file. The displayed values come from its embedded ComfyUI workflow."
+    if metadata.source == "tags":
+        return "Connect metadata directly to a saver to preserve this file's embedded tags."
+    warning = "No generation metadata was found. Use a source saved with metadata enabled."
     if os.path.basename(filename.split(" [")[0]).startswith("clipspace-"):
         warning += " It is a copy made by the mask editor, which doesn't keep the original's metadata."
     return warning
@@ -103,9 +122,14 @@ class LoadImageWithMetadata:
         with os.scandir(folder_paths.get_input_directory()) as files:
             videos = [file.name for file in files
                       if file.is_file() and os.path.splitext(file.name)[1].lower() in VIDEO_EXTENSIONS]
-        return {"required": {"image": (sorted([*images, *videos]), {
-            **options, "tooltip": "Select or upload an image, MP4, or WebM. The matching media output becomes available.",
-        })}}
+        return {
+            "required": {"image": (sorted([*images, *videos]) or [NO_MEDIA], {
+                **options, "tooltip": "Select or upload an image, MP4, or WebM. A connected VIDEO takes priority.",
+            })},
+            "optional": {"video": ("VIDEO", {
+                "tooltip": "Pass through an existing video and read its saved metadata instead of using the file picker.",
+            })},
+        }
 
     # Keep the original type ID, widget name, and output indexes for saved workflows.
     RETURN_TYPES = ("IMAGE", "MASK", "METADATA", "STRING", "STRING", "VIDEO")
@@ -116,28 +140,28 @@ class LoadImageWithMetadata:
         "generation metadata for Edit Metadata or an Image Saver node",
         "positive prompt",
         "negative prompt",
-        "native VIDEO with its audio when an MP4 or WebM is selected",
+        "native VIDEO with audio from the selected file or connected video",
     )
     FUNCTION = "load_image"
     CATEGORY = "ImageSaver"
-    DESCRIPTION = ("Load an image or an MP4/WebM and preview its saved generation metadata. Images provide IMAGE and MASK. "
-                   "Videos provide native VIDEO with audio. Connect METADATA to Edit Metadata or a saver.")
-    SEARCH_ALIASES = ["load image metadata", "load video metadata", "read image metadata", "image prompt reader",
+    HAS_INTERMEDIATE_OUTPUT = True
+    DESCRIPTION = ("Load an image or MP4/WebM, or connect an existing VIDEO to read its metadata. "
+                   "Images provide IMAGE and MASK. Videos provide native VIDEO with audio. "
+                   "Connect METADATA to Edit Metadata or a saver.")
+    SEARCH_ALIASES = ["load image metadata", "load video metadata", "read image metadata", "read video metadata", "image prompt reader",
                       "load generation parameters"]
 
-    def load_image(self, image: str):
-        from comfy_execution.graph_utils import ExecutionBlocker
-
+    def load_image(self, image: str, video=None):
         blocked = ExecutionBlocker(None)
-        path = folder_paths.get_annotated_filepath(image)
-        if os.path.splitext(path)[1].lower() in VIDEO_EXTENSIONS:
-            from comfy_api.latest import InputImpl
-            from .nodes_metadata_reader import _metadata_from_tags
+        if video is None:
+            path = folder_paths.get_annotated_filepath(image)
+            if os.path.splitext(path)[1].lower() in VIDEO_EXTENSIONS:
+                from comfy_api.latest import InputImpl
 
-            path = metadata_path(image)
-            video = InputImpl.VideoFromFile(path)
+                video = InputImpl.VideoFromFile(metadata_path(image))
+        if video is not None:
             try:
-                metadata = _metadata_from_tags(*read_video_tags(path))
+                metadata = metadata_from_tags(*read_video_tags(video.get_stream_source()))
             except MissingGenerationMetadata as error:
                 return {"result": (blocked, blocked, blocked, "", "", video),
                         "ui": {"metadata_warning": [str(error)]}}
@@ -145,17 +169,17 @@ class LoadImageWithMetadata:
 
         pixels, mask = LoadImage().load_image(image)
         try:
-            metadata = read_image_metadata(path)
-        except Exception as e:
-            print(f"ComfyUI-Image-Saver: Could not read metadata from '{image}': {type(e).__name__}: {e}")
-            metadata = ImageMetadata()
-        warning = metadata_warning(image, metadata)
-        if warning:
-            print(f"ComfyUI-Image-Saver: {image}: {warning}")
-        return (pixels, mask, to_saver_metadata(metadata), metadata.positive, metadata.negative, blocked)
+            metadata = read_image_saver_metadata(path)
+        except MissingGenerationMetadata:
+            return {"result": (pixels, mask, blocked, "", "", blocked),
+                    "ui": {"metadata_warning": [metadata_warning(image, ImageMetadata())]}}
+        return (pixels, mask, metadata, metadata.positive, metadata.negative, blocked)
 
     @classmethod
-    def IS_CHANGED(cls, image: str):
+    def IS_CHANGED(cls, image: str, **inputs):
+        # ComfyUI fingerprints connected nodes separately and passes their inputs as None here.
+        if "video" in inputs:
+            return None
         path = folder_paths.get_annotated_filepath(image)
         if os.path.splitext(path)[1].lower() in VIDEO_EXTENSIONS:
             stat = os.stat(metadata_path(image))
@@ -163,7 +187,11 @@ class LoadImageWithMetadata:
         return LoadImage.IS_CHANGED(image)
 
     @classmethod
-    def VALIDATE_INPUTS(cls, image: str):
+    def VALIDATE_INPUTS(cls, image: str, **inputs):
+        if "video" in inputs:
+            return True
+        if image == NO_MEDIA:
+            return "Select an image or video file, or connect a VIDEO input."
         if os.path.splitext(folder_paths.get_annotated_filepath(image))[1].lower() in VIDEO_EXTENSIONS:
             try:
                 metadata_path(image)
@@ -220,7 +248,15 @@ def metadata_response(filename: str) -> tuple[int, dict[str, Any]]:
         except (ValueError, OSError) as error:
             return 200, {"source": "none", "parameters": "", "rows": [], "warning": f"Could not read the video: {error}"}
     try:
-        metadata = read_image_metadata(path)
+        tags, width, height = read_image_tags(path)
+        metadata = metadata_for_display(tags, width, height)
+        resources = [record for record in read_resource_records(tags) if "modelVersionId" in record or "air" in record]
+        if resources:
+            metadata.settings["Civitai resources"] = resources
+        if metadata.source == "none":
+            metadata.source = "tags"
+    except MissingGenerationMetadata:
+        return 200, {"source": "none", "parameters": "", "rows": [], "warning": metadata_warning(filename, ImageMetadata())}
     except Exception as e:
         return 200, {"source": "none", "parameters": "", "rows": [], "warning": f"Could not read the file: {type(e).__name__}: {e}"}
     return 200, {

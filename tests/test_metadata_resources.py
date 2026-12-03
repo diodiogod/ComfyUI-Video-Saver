@@ -9,9 +9,9 @@ from PIL.PngImagePlugin import PngInfo
 import folder_paths
 from image_saver_under_test.nodes import ImageSaver
 from image_saver_under_test import nodes as saver_nodes
-from image_saver_under_test.nodes_image_loader import to_saver_metadata
+from image_saver_under_test.nodes_image_loader import read_image_saver_metadata
 from image_saver_under_test.nodes_metadata_edit import EditMetadata, edit_preview_response
-from image_saver_under_test.saver.image_metadata import parse_parameters, read_image_metadata
+from image_saver_under_test.saver.image_metadata import parse_parameters
 from image_saver_under_test.saver.metadata_resources import metadata_choices, resource_references, selection_values
 
 
@@ -33,7 +33,7 @@ def source(tmp_path, monkeypatch):
     monkeypatch.setattr(folder_paths, "get_temp_directory", lambda: str(tmp_path), raising=False)
     monkeypatch.setattr(folder_paths, "get_annotated_filepath", lambda name: str(tmp_path / name), raising=False)
     monkeypatch.setattr(folder_paths, "output_directory", str(tmp_path))
-    return to_saver_metadata(read_image_metadata(str(path)))
+    return read_image_saver_metadata(str(path))
 
 
 def test_loader_and_expander_include_ids_and_hashes(source):
@@ -128,7 +128,7 @@ def test_save_and_reload_retains_edits_and_complete_resources(source, tmp_path, 
     image = SimpleNamespace(cpu=lambda: SimpleNamespace(numpy=lambda: np.zeros((32, 32, 3))))
     names = ImageSaver.save_images([image], "edited", extension, "", 90, True, False, None, None,
                                    False, False, 0, "%Y", edited)
-    loaded = to_saver_metadata(read_image_metadata(str(tmp_path / names[0])))
+    loaded = read_image_saver_metadata(str(tmp_path / names[0]))
     assert loaded.positive == "New prompt"
     assert len(metadata_choices(loaded)["resources"]) == 4
 

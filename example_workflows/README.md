@@ -13,7 +13,7 @@ Drag the JSON onto the ComfyUI canvas, then adapt the generation nodes, models, 
 
 Open [`edit-video-metadata.json`](./edit-video-metadata.json) and select your own MP4 or WebM with saved generation parameters in **Load Media with Metadata**. Use **Edit Metadata** to change prompts, settings, or resource references. Run to save a separate MP4 with the original audio.
 
-[`video-metadata-editor-review.json`](./video-metadata-editor-review.json) shows the same editing pattern with ComfyUI's **Load Video** and a separate **Read Video Metadata** node.
+[`video-metadata-editor-review.json`](./video-metadata-editor-review.json) shows the same editing pattern with ComfyUI's **Load Video** connected to the `video` input of **Load Media with Metadata**.
 
 ## Video Upscaling — Preserve or Edit Metadata
 
@@ -23,5 +23,5 @@ Open [`edit-video-metadata.json`](./edit-video-metadata.json) and select your ow
 
 - By default, the saver receives the original `METADATA`, preserving the source prompt, settings, resources, and generation dimensions.
 - To write modified metadata, connect the **Modified metadata (optional)** reroute to the saver's `metadata` input. The example carries source resources through `hashes` → `additional_hashes`, supplies a new prompt/settings, and reads the processed frames' dimensions. These controls describe the metadata; replace the resize section with your own workflow to perform an AI upscale pass.
-- To change just a few fields on a file with saved A1111 parameters, follow the [edit example](#edit-video-metadata) and insert **Edit Metadata** between **Read Video Metadata** and the saver.
-- The unconnected image metadata reader shows the equivalent entry point for PNG/JPEG/WebP/AVIF source files.
+- To change a few fields on a file with saved A1111 parameters, follow the [edit example](#edit-video-metadata) and insert **Edit Metadata** between **Load Media with Metadata** and the saver.
+- The unconnected loader shows how to select a PNG, JPEG, WebP, or AVIF source file.

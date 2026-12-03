@@ -6,7 +6,7 @@
   "nodes": [
     {
       "id": 10,
-      "type": "Image Saver Read Video Metadata",
+      "type": "Load Image with Metadata (Image Saver)",
       "pos": [
         -2930,
         2520
@@ -28,19 +28,44 @@
       ],
       "outputs": [
         {
+          "name": "image",
+          "type": "IMAGE",
+          "links": null
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "links": null
+        },
+        {
           "name": "metadata",
           "type": "METADATA",
           "links": [
             29,
             39
           ]
+        },
+        {
+          "name": "positive",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "negative",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "links": null
         }
       ],
       "properties": {
-        "Node name for S&R": "Image Saver Read Video Metadata"
+        "Node name for S&R": "Load Image with Metadata (Image Saver)"
       },
       "widgets_values": [
-        "(use connected VIDEO input)",
+        "",
         "image"
       ]
     },
@@ -1036,14 +1061,14 @@
       "outputs": [],
       "properties": {},
       "widgets_values": [
-        "Read source metadata before processing the frames. For images, select the original file in Read Image Metadata; its METADATA output can use the same expander and image/video savers."
+        "Read source metadata before processing the frames. For images, select the original file in Load Media with Metadata; its METADATA output can use the same expander and image/video savers."
       ],
       "color": "#432",
       "bgcolor": "#653"
     },
     {
       "id": 48,
-      "type": "Image Saver Read Image Metadata",
+      "type": "Load Image with Metadata (Image Saver)",
       "pos": [
         -2930,
         3010
@@ -1055,16 +1080,48 @@
       "flags": {},
       "order": 3,
       "mode": 0,
-      "inputs": [],
+      "inputs": [
+        {
+          "name": "video",
+          "shape": 7,
+          "type": "VIDEO",
+          "link": null
+        }
+      ],
       "outputs": [
+        {
+          "name": "image",
+          "type": "IMAGE",
+          "links": null
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "links": null
+        },
         {
           "name": "metadata",
           "type": "METADATA",
           "links": null
+        },
+        {
+          "name": "positive",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "negative",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "links": null
         }
       ],
       "properties": {
-        "Node name for S&R": "Image Saver Read Image Metadata"
+        "Node name for S&R": "Load Image with Metadata (Image Saver)"
       },
       "widgets_values": [
         "example.png",
@@ -1208,7 +1265,7 @@
     [
       29,
       10,
-      0,
+      2,
       22,
       0,
       "METADATA"
@@ -1232,7 +1289,7 @@
     [
       39,
       10,
-      0,
+      2,
       24,
       0,
       "METADATA"

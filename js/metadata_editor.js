@@ -1,11 +1,8 @@
 import { app } from '../../scripts/app.js'
 import { api } from '../../scripts/api.js'
-import { copyText } from './load_image_metadata.js'
+import { copyText, linkedVideoSource, LOADER_ID, NO_MEDIA, sourceNode, videoFile } from './load_image_metadata.js'
 
 const EDITOR = "Edit Metadata (Image Saver)";
-const LOADER = "Load Image with Metadata (Image Saver)";
-const VIDEO_READER = "Image Saver Read Video Metadata";
-const IMAGE_READER = "Image Saver Read Image Metadata";
 const FIELDS = ["modelname", "positive", "negative", "width", "height", "seed", "steps", "cfg",
     "sampler_name", "scheduler_name", "denoise", "clip_skip", "additional_hashes", "remove_resources", "remove_settings"];
 
@@ -29,12 +26,6 @@ export function migrateAdditionalHashes(graph) {
             size: [400, 160], flags: {}, order: 0, mode: 0, inputs: [],
             outputs: [{ name: "STRING", type: "STRING", links: [link] }], properties: {}, widgets_values: [value] });
     }
-}
-
-function sourceNode(node, inputName) {
-    const input = node.inputs?.find(input => input.name === inputName);
-    const link = input?.link == null ? null : node.graph?.links?.[input.link];
-    return link ? node.graph.getNodeById(link.origin_id) : null;
 }
 
 export function selectionValues(value) {
@@ -62,22 +53,15 @@ function literal(node, name, seen = new Set()) {
 
 class PreviewRequiresExecution extends Error {}
 
-function sourceFilename(node, type) {
-    if (type === LOADER) return literal(node, "image");
-    if (type === VIDEO_READER && node.inputs?.some(input => input.name === "video" && input.link != null)) {
-        const seen = new Set();
-        let video = sourceNode(node, "video");
-        while (video?.type === "Reroute" && !seen.has(video.id)) {
-            seen.add(video.id);
-            video = sourceNode(video, video.inputs?.[0]?.name);
-        }
-        const videoType = video?.comfyClass ?? video?.type;
-        if (videoType === "LoadVideo") return literal(video, "file");
-        if (videoType === LOADER) return literal(video, "image");
+function sourceFilename(node) {
+    const video = linkedVideoSource(node);
+    if (video !== undefined) {
+        const filename = video && literal(video.node, video.widget);
+        if (videoFile(filename)) return filename;
         throw new PreviewRequiresExecution("Run the workflow to preview metadata from the connected VIDEO input.");
     }
-    const filename = literal(node, "file");
-    return filename === "(use connected VIDEO input)" ? undefined : filename;
+    const filename = literal(node, "image");
+    return filename === NO_MEDIA ? undefined : filename;
 }
 
 export function previewRequest(node) {
@@ -87,8 +71,8 @@ export function previewRequest(node) {
         if (seen.has(current.id) || seen.size >= 32) throw new Error("The metadata connection contains a cycle or too many editors.");
         seen.add(current.id);
         const type = current.comfyClass ?? current.type;
-        if ([LOADER, VIDEO_READER, IMAGE_READER].includes(type)) {
-            const filename = sourceFilename(current, type);
+        if (type === LOADER_ID) {
+            const filename = sourceFilename(current);
             const edits = editors.reverse().map(editor => {
                 const changes = {};
                 for (const field of FIELDS) {
@@ -97,7 +81,7 @@ export function previewRequest(node) {
                 }
                 return changes;
             });
-            return type === IMAGE_READER ? { filename, edits, reader: "image" } : { filename, edits };
+            return { filename, edits };
         }
         if (type === EDITOR) {
             editors.push(current);
@@ -105,7 +89,7 @@ export function previewRequest(node) {
             throw new PreviewRequiresExecution("Run the workflow to inspect metadata from this source.");
         }
     }
-    throw new Error("Connect metadata from the image loader or a media metadata reader.");
+    throw new Error("Connect metadata from Load Media with Metadata.");
 }
 
 const STYLE = `

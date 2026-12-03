@@ -43,7 +43,7 @@
     },
     {
       "id": 2,
-      "type": "Image Saver Read Video Metadata",
+      "type": "Load Image with Metadata (Image Saver)",
       "pos": [
         11.119402985074668,
         264.92537313432905
@@ -65,22 +65,47 @@
       ],
       "outputs": [
         {
+          "name": "image",
+          "type": "IMAGE",
+          "links": null
+        },
+        {
+          "name": "mask",
+          "type": "MASK",
+          "links": null
+        },
+        {
           "name": "metadata",
           "type": "METADATA",
           "links": [
             3
           ]
+        },
+        {
+          "name": "positive",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "negative",
+          "type": "STRING",
+          "links": null
+        },
+        {
+          "name": "video",
+          "type": "VIDEO",
+          "links": null
         }
       ],
       "properties": {
-        "Node name for S&R": "Image Saver Read Video Metadata"
+        "Node name for S&R": "Load Image with Metadata (Image Saver)"
       },
       "widgets_values": [
-        "(use connected VIDEO input)",
+        "",
         "image"
       ],
       "widgets_values_named": {
-        "file": "(use connected VIDEO input)",
+        "image": "",
         "upload": "image"
       }
     },
@@ -300,10 +325,10 @@
       "title": "Choose the source video",
       "properties": {},
       "widgets_values": [
-        "Select an **MP4 or WebM** with saved generation parameters in **Load Video**.\n\nThe video goes to both the reader and the saver, carrying the original frames and audio."
+        "Select an **MP4 or WebM** with saved generation parameters in **Load Video**.\n\nThe video goes to both the metadata loader and the saver, carrying the original frames and audio."
       ],
       "widgets_values_named": {
-        "text": "Select an **MP4 or WebM** with saved generation parameters in **Load Video**.\n\nThe video goes to both the reader and the saver, carrying the original frames and audio."
+        "text": "Select an **MP4 or WebM** with saved generation parameters in **Load Video**.\n\nThe video goes to both the metadata loader and the saver, carrying the original frames and audio."
       },
       "color": "#432",
       "bgcolor": "#653"
@@ -354,10 +379,10 @@
       "title": "Save and check the result",
       "properties": {},
       "widgets_values": [
-        "Check **Result preview**, then click **Run** to save a new MP4 with the edited metadata. Reopen it in **Read Video Metadata** to verify what was saved."
+        "Check **Result preview**, then click **Run** to save a new MP4 with the edited metadata. Reopen it in **Load Media with Metadata** to verify what was saved."
       ],
       "widgets_values_named": {
-        "text": "Check **Result preview**, then click **Run** to save a new MP4 with the edited metadata. Reopen it in **Read Video Metadata** to verify what was saved."
+        "text": "Check **Result preview**, then click **Run** to save a new MP4 with the edited metadata. Reopen it in **Load Media with Metadata** to verify what was saved."
       },
       "color": "#432",
       "bgcolor": "#653"
@@ -383,7 +408,7 @@
     [
       3,
       2,
-      0,
+      2,
       3,
       0,
       "METADATA"
