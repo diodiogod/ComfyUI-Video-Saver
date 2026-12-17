@@ -3,7 +3,10 @@ from pathlib import Path
 import torch
 import folder_paths
 import comfy.sd
-from comfy_api.latest import io
+
+# Attachment key under which the "with Name" loaders store the model name on the MODEL.
+# ModelPatcher.clone() copies attachments, so the name survives LoRAs and other patch nodes.
+MODEL_NAME_ATTACHMENT = "image_saver_model_name"
 
 class CheckpointLoaderWithName:
     RETURN_TYPES = ("MODEL", "CLIP", "VAE", "STRING")
@@ -25,6 +28,9 @@ class CheckpointLoaderWithName:
     def load_checkpoint(self, ckpt_name, output_vae=True, output_clip=True):
         ckpt_path = folder_paths.get_full_path("checkpoints", ckpt_name)
         out = comfy.sd.load_checkpoint_guess_config(ckpt_path, output_vae=True, output_clip=True, embedding_directory=folder_paths.get_folder_paths("embeddings"))
+
+        if hasattr(out[0], "set_attachments"):
+            out[0].set_attachments(MODEL_NAME_ATTACHMENT, ckpt_name)
 
         # add checkpoint name to the output tuple (without the ClipVisionModel)
         out = (*out[:3], ckpt_name)
@@ -60,38 +66,57 @@ class UNETLoaderWithName:
 
         unet_path = folder_paths.get_full_path_or_raise("diffusion_models", unet_name)
         model = comfy.sd.load_diffusion_model(unet_path, model_options=model_options)
+        if hasattr(model, "set_attachments"):
+            model.set_attachments(MODEL_NAME_ATTACHMENT, unet_name)
         return (model, unet_name)
 
 
-class GetModelFilename(io.ComfyNode):
-    @classmethod
-    def define_schema(cls):
-        return io.Schema(
-            node_id="Get Model Filename (Image Saver)",
-            display_name="Get Model Filename (Image Saver)",
-            category="ImageSaver/utils",
-            description="Reads the source filename from the connected MODEL after switches and patches. Returns empty text if the loader did not retain a source file.",
-            inputs=[io.Model.Input("model", tooltip="Connect the same MODEL output that feeds your sampler.")],
-            outputs=[io.String.Output("model_name", tooltip="Source filename with extension and any subfolder in the model directory.")],
-        )
+class GetModelName:
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("model_name",)
+    OUTPUT_TOOLTIPS = ("name of the model file, as selected in the loader; empty if unknown",)
+    FUNCTION = "get_model_name"
+
+    CATEGORY = "ImageSaver/utils"
+    DESCRIPTION = ("Outputs the name of the model that was loaded by \"Checkpoint Loader with Name\" or \"UNet loader with Name\". "
+                   "Connect the same MODEL that goes into the sampler, so the name follows switches and bypassed branches. "
+                   "Other loaders use a best-effort lookup of the recorded source path. Unknown names return blank. A merge may report the first input.")
 
     @classmethod
-    def execute(cls, model):
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "model": ("MODEL", {"tooltip": "the MODEL connected to the sampler"}),
+            }
+        }
+
+    def get_model_name(self, model):
+        get_attachment = getattr(model, "get_attachment", None)
+        if get_attachment is not None:
+            name = get_attachment(MODEL_NAME_ATTACHMENT)
+            if name:
+                return (name,)
+
         # Core checkpoint and diffusion loaders store the source path as the first reload argument.
         reload_info = getattr(model, "cached_patcher_init", None)
         if not isinstance(reload_info, tuple) or len(reload_info) < 2:
-            return io.NodeOutput("")
+            return ("",)
         args = reload_info[1]
         if not isinstance(args, tuple) or not args or not isinstance(args[0], (str, Path)) or not args[0]:
-            return io.NodeOutput("")
+            return ("",)
 
         path = Path(args[0])
         if not path.is_absolute():
-            return io.NodeOutput(str(path))
+            return (str(path),)
 
         for folder in ("checkpoints", "diffusion_models"):
             for directory in folder_paths.get_folder_paths(folder):
                 root = Path(directory).absolute()
                 if path.is_relative_to(root):
-                    return io.NodeOutput(str(path.relative_to(root)))
-        return io.NodeOutput(path.name)
+                    return (str(path.relative_to(root)),)
+        return (path.name,)
+
+
+class GetModelFilename(GetModelName):
+    # Keep workflows saved with Video Saver's original node ID loadable.
+    DEPRECATED = True

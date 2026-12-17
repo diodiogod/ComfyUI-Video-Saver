@@ -9,7 +9,7 @@ This is a maintained fork of [alexopus/ComfyUI-Image-Saver](https://github.com/a
 
 The original project was itself forked from [giriss/comfy-image-saver](https://github.com/giriss/comfy-image-saver).
 
-For images, the nodes save **generation metadata** compatible with Civitai geninfo detection. PNG, JPG, WebP, and AVIF are supported. All formats store A1111-style parameters and can embed the ComfyUI workflow (stable for PNG, experimental for WebP, and limited by the 64 KB EXIF limit for JPEG). AVIF requires a compatible Pillow build; see [AVIF support](#avif-support). Model, LoRA, and embedding hashes are included for resource linking on Civitai.
+For images, the nodes save **generation metadata** compatible with Civitai geninfo detection. PNG, JPG, WebP, AVIF, and optional lossless JPEG XL are supported. All formats store A1111-style parameters and can embed the ComfyUI workflow (stable for PNG, experimental for WebP, and limited by the 64 KB EXIF limit for JPEG). AVIF requires a compatible Pillow build; see [AVIF support](#avif-support). Model, LoRA, and embedding hashes are included for resource linking on Civitai.
 
 You can find image examples in [`examples`](./examples) and the native/VHS video template in [`example_workflows`](./example_workflows).
 <img width="1288" height="1039" alt="workflow" src="https://github.com/user-attachments/assets/dbbb9f67-afa3-48a2-8cd3-e4116393f8e0" />
@@ -91,6 +91,10 @@ If a valid file contains no generation metadata, the reader shows a warning popu
 This would have civitai autodetect all of the resources (assuming the model/lora/embedding hashes match):
 ![image](https://github.com/alexopus/ComfyUI-Image-Saver/assets/25933468/f0642389-4f34-4a64-89a6-5cf9c33d5ed1)
 
+## Getting the active model name
+
+Connect the same `MODEL` output that feeds the sampler to **Get Model Name (Image Saver)**, then connect `model_name` to Image Saver's `modelname`. The Image Saver checkpoint and UNet loaders attach the selected filename. For stock loaders, the node tries ComfyUI's internal reload path when available. An unknown source returns blank text. A merged model can report the first input's filename.
+
 ## How to install?
 
 ### Method 1: Manager (Recommended)
@@ -123,7 +127,20 @@ If it prints `False`, upgrade Pillow in that same environment, then restart Comf
 | Windows portable | `python_embeded\python.exe -m pip install -U "pillow>=11.2"` (from the ComfyUI_windows_portable folder) |
 | venv / manual install | activate the venv, then `python -m pip install -U "pillow>=11.2"` |
 
-Linux distribution packages of Pillow can lack AVIF support even when they are new enough; use a venv with Pillow from pip in that case. All other formats work with any Pillow version.
+Linux distribution packages of Pillow can lack AVIF support even when they are new enough; use a venv with Pillow from pip in that case.
+
+### Lossless JPEG XL (optional)
+
+Install [pillow-jxl-plugin](https://pypi.org/project/pillow-jxl-plugin/) in the Python environment that runs ComfyUI, then restart ComfyUI.
+
+| Setup | Command |
+|---|---|
+| Windows portable | `python_embeded\python.exe -m pip install "pillow-jxl-plugin>=1.3.8"` |
+| venv / manual install | `python -m pip install "pillow-jxl-plugin>=1.3.8"` |
+
+Select `jxl` as the extension. JPEG XL preserves the 8-bit RGB or RGBA pixels passed to the encoder. The JPEG/WebP quality and WebP lossless settings have no effect on JXL.
+
+To restore a workflow, save with `embed_workflow` enabled and drop the file on the canvas. This requires Image Saver’s custom file drop handler, which is enabled by default. Image Saver reads the uncompressed EXIF box directly, so workflow recovery also works in browsers that cannot preview JXL images.
 
 ## Customization of file/folder names
 

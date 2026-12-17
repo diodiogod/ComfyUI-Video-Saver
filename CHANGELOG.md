@@ -1,3 +1,8 @@
+# Unreleased
+
+- Incorporate Image Saver v1.29.0, including optional lossless JPEG XL output.
+- **Get Model Name (Image Saver)** prefers the filename attached by Image Saver loaders and falls back to the loader's recorded path when available. Existing **Get Model Filename** workflows use the same lookup.
+
 # v1.29.2
 
 ## Changed

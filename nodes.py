@@ -14,7 +14,7 @@ import torch
 import folder_paths
 from nodes import MAX_RESOLUTION
 
-from .saver.saver import save_image
+from .saver.saver import EXTENSIONS, save_image
 from .saver.resource_refs import export_resource_references, format_reference, parse_reference, resource_from_identifier
 from .saver.video import (
     build_video_metadata,
@@ -289,7 +289,7 @@ class ImageSaverSimple:
                 "images":                ("IMAGE",    {                                                             "tooltip": "image(s) to save"}),
                 "filename":              ("STRING",   {"default": '%time_%basemodelname_%seed', "multiline": False, "tooltip": "filename (available variables: %date, %time, %time_format<format>, %model, %width, %height, %seed, %counter, %counter<padding>, %sampler_name, %steps, %cfg, %scheduler_name, %basemodelname, %denoise, %clip_skip, %custom, %label)"}),
                 "path":                  ("STRING",   {"default": '', "multiline": False,                           "tooltip": "path to save the images (under Comfy's save directory)"}),
-                "extension":             (['png', 'jpeg', 'jpg', 'webp', 'avif'], {                                         "tooltip": "file extension/type to save image as"}),
+                "extension":             (EXTENSIONS.copy(), {                                                      "tooltip": "file extension/type to save image as (JXL is always lossless)"}),
                 "lossless_webp":         ("BOOLEAN",  {"default": True,                                             "tooltip": "if True, saved WEBP files will be lossless"}),
                 "quality_jpeg_or_webp":  ("INT",      {"default": 100, "min": 1, "max": 100,                        "tooltip": "quality setting of JPEG/WEBP/AVIF"}),
                 "optimize_png":          ("BOOLEAN",  {"default": False,                                            "tooltip": "if True, saved PNG files will be optimized (can reduce file size but is slower)"}),
@@ -595,7 +595,7 @@ class ImageSaver:
                 "images":                ("IMAGE",   {                                                             "tooltip": "image(s) to save"}),
                 "filename":              ("STRING",  {"default": '%time_%basemodelname_%seed', "multiline": False, "tooltip": "filename (available variables: %date, %time, %time_format<format>, %model, %width, %height, %seed, %counter, %counter<padding>, %sampler_name, %steps, %cfg, %scheduler_name, %basemodelname, %denoise, %clip_skip, %custom, %label)"}),
                 "path":                  ("STRING",  {"default": '', "multiline": False,                           "tooltip": "path to save the images (under Comfy's save directory)"}),
-                "extension":             (['png', 'jpeg', 'jpg', 'webp', 'avif'], {                                        "tooltip": "file extension/type to save image as"}),
+                "extension":             (EXTENSIONS.copy(), {                                                     "tooltip": "file extension/type to save image as (JXL is always lossless)"}),
             },
             "optional": {
                 "steps":                 ("INT",     {"default": 20, "min": 0, "max": 10000,                       "tooltip": "number of steps"}),
