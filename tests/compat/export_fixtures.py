@@ -56,7 +56,7 @@ def main():
                 "-c:v", video_codec, "-c:a", audio_codec, "-shortest", str(source),
             ], check=True, capture_output=True)
             for name, resources in CASES.items():
-                parameters = 'ABCD positive\nNegative prompt: negative\nSteps: 20, Hashes: {"model":"ABCDEF1234","LORA:style":"123456ABCD"}'
+                parameters = 'ABCD positive\nNegative prompt: negative\nSteps: 20, Sampler: DPM++ 2M Karras, CFG scale: 5.5, Seed: 42, Size: 832x480, Model: fallback, Version: ComfyUI, Hashes: {"model":"ABCDEF1234","LORA:style":"123456ABCD"}'
                 if name == "unresolved_weighted":
                     parameters += ', Resource references: ["LORA:style:123456ABCD:0.65"]'
                 if resources is not None:
@@ -66,7 +66,7 @@ def main():
                                             None if name == "no_workflow" else {"workflow": WORKFLOW})
                 # Native VIDEO JSON-serializes values before our final remux.
                 native = native_video_metadata(tags)
-                assert native.get("prompt") == json.loads(tags["prompt"])
+                assert native.get("prompt") == json.loads(tags.get("prompt", "null"))
                 output = embed_video_metadata(source, tags, suffix=f"_{name}")
                 probe = subprocess.run([ffprobe, "-v", "error", "-show_entries", "format_tags:stream=codec_type,codec_name", "-of", "json", output],
                                        check=True, capture_output=True, text=True, encoding="utf-8")
@@ -94,7 +94,7 @@ def main():
                     edited = SimpleNamespace(**(vars(restored) | dict(
                         positive="Edited video prompt", seed=88, a111_params=edited_parameters)))
                     edited.source_metadata_tags = update_edited_generation_tags(
-                        restored, edited, restored.a111_params, [], ["civitai:102"])
+                        restored, edited)
                     edited_tags = build_video_metadata(edited, {}, {"workflow": WORKFLOW})
                     edited_output = embed_video_metadata(source, edited_tags, suffix="_edited")
                     edited_probe = subprocess.run([ffprobe, "-v", "error", "-show_entries",
@@ -115,7 +115,7 @@ def main():
                             carried.append(resource)
                     upscale = SimpleNamespace(**(BASE | dict(positive="New upscale prompt", negative="new negative", seed=99,
                         steps=12, cfg=4.0, sampler_name="euler", scheduler_name="normal", width=1024, height=768)),
-                        a111_params='New upscale prompt\nNegative prompt: new negative\nSteps: 12, Hashes: {"model":"ABCDEF1234","LORA:style":"123456ABCD"}, Civitai resources: ' + json.dumps(carried))
+                        a111_params='New upscale prompt\nNegative prompt: new negative\nSteps: 12, Sampler: Euler, CFG scale: 4, Seed: 99, Size: 1024x768, Model: fallback, Version: ComfyUI, Hashes: {"model":"ABCDEF1234","LORA:style":"123456ABCD"}, Civitai resources: ' + json.dumps(carried))
                     upscale_tags = build_video_metadata(upscale, {"999": {"class_type": "UpscaleVideo"}}, {"workflow": {"nodes": [], "extra": {"note": "upscale"}}})
                     upscale_output = embed_video_metadata(source, upscale_tags, suffix="_upscale")
                     upscale_probe = subprocess.run([ffprobe, "-v", "error", "-show_entries", "format_tags:stream=codec_type,codec_name", "-of", "json", upscale_output],

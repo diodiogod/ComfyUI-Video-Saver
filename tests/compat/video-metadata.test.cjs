@@ -16,7 +16,7 @@ function parse(tags) {
     const state = parser.detect(tags, ctx);
     if (state) return generationMetadataSchema.parse(parser.parse(state, ctx));
   }
-  throw new Error('Civitai did not detect the compatibility graph');
+  throw new Error('Civitai did not detect video metadata');
 }
 
 for (const fixture of fixtures) {
@@ -24,12 +24,17 @@ for (const fixture of fixtures) {
     const allTags = Object.fromEntries(Object.entries(fixture.probe.format.tags).map(([key, value]) => [key.toLowerCase(), value]));
     // Match the deployed reader's allowlist. Optionally run Civitai's actual
     // pinned video-tags.ts as well, rather than relying on FFprobe extraction.
-    let tags = { prompt: allTags.prompt, workflow: allTags.workflow };
+    let tags = { parameters: allTags.parameters, extraMetadata: allTags.extrametadata, prompt: allTags.prompt, workflow: allTags.workflow };
     if (process.env.VIDEO_SAVER_NATIVE_READER) {
       const { readVideoTags } = await import(pathToFileURL(process.env.VIDEO_SAVER_NATIVE_READER).href);
       tags = await readVideoTags(new Blob([Buffer.from(fixture.bytes, 'base64')]));
     }
+    if (tags.extraMetadata) tags.extraMetadata = JSON.parse(tags.extraMetadata);
     const metadata = parse(tags);
+    assert.equal(allTags.prompt_original, undefined);
+    assert.equal(metadata.Version, 'ComfyUI');
+    assert.equal(metadata.Model, 'fallback');
+    assert.deepEqual(metadata.hashes, { model: 'ABCDEF1234', 'LORA:style': '123456ABCD' });
     const upscale = fixture.stage === 'upscale';
     const edited = fixture.stage === 'edited';
     assert.equal(metadata.prompt, upscale ? 'New upscale prompt' : edited ? 'Edited video prompt' : 'ABCD positive');
@@ -38,43 +43,33 @@ for (const fixture of fixtures) {
     assert.equal(metadata.steps, upscale ? 12 : 20);
     assert.equal(metadata.cfgScale, upscale ? 4 : 5.5);
     assert.equal(metadata.sampler, upscale ? 'Euler' : 'DPM++ 2M Karras');
-    assert.equal(metadata.denoise, 0.75);
+    assert.equal(metadata['Denoising strength'], '0.75');
     assert.equal(metadata.width, upscale ? 1024 : 832);
     assert.equal(metadata.height, upscale ? 768 : 480);
     const versions = metadata.civitaiResources || [];
     const ids = versions.map((resource) => resource.modelVersionId).sort((a, b) => a - b);
     const expected = { air: [101, 102], id_only: [101, 102], missing_type: [103], embedding: [104], auxiliary: [105], invalid_air: [106], offline: [], unresolved_weighted: [], no_workflow: [101] };
     assert.deepEqual(ids, upscale ? [101, 102, 107] : edited ? [101, 107] : expected[fixture.case]);
-    // Civitai uses the parsed Model to distinguish external generations even when resources are linked.
-    if (['air', 'id_only', 'invalid_air', 'no_workflow'].includes(fixture.case)) {
-      assert.equal(metadata.Model, 'fallback');
-      assert.equal(metadata.engine, 'ComfyUI');
-    }
+    if (fixture.case !== 'no_workflow') assert.equal(metadata.engine, 'ComfyUI');
     if (upscale || edited) assert.equal(versions.find((resource) => resource.modelVersionId === 107).weight, 0.6);
     if (!edited && ['air', 'id_only'].includes(fixture.case)) {
       assert.equal(versions.find((resource) => resource.modelVersionId === 102).weight, 0.8);
     }
-    if (fixture.case === 'embedding') assert.equal(versions[0].type, 'embedding');
-    if (['offline', 'unresolved_weighted'].includes(fixture.case)) {
-      assert.equal(metadata.Model, 'original');
-      assert.equal(metadata.additionalResources[0].name, 'style.safetensors');
-      assert.equal(metadata.additionalResources[0].strength, fixture.case === 'unresolved_weighted' ? 0.65 : 0.6);
-    }
-    assert.match(allTags.parameters, /ABCDEF1234/);
-    assert.match(allTags.parameters, /123456ABCD/);
+    if (fixture.case === 'embedding') assert.equal(versions[0].type, 'textualinversion');
+    if (fixture.case === 'unresolved_weighted') assert.match(tags.parameters, /123456ABCD:0\.65/);
     if (upscale) {
-      assert.equal(JSON.parse(allTags.prompt_original)['999'].class_type, 'UpscaleVideo');
+      assert.equal(JSON.parse(tags.prompt)['999'].class_type, 'UpscaleVideo');
       assert.equal(JSON.parse(tags.workflow).extra.note, 'upscale');
     } else if (fixture.case !== 'no_workflow') {
-      assert.equal(JSON.parse(allTags.prompt_original)['3'].class_type, 'CustomVideoSampler');
+      assert.equal(JSON.parse(tags.prompt)['3'].class_type, 'CustomVideoSampler');
       if (fixture.stage === 'restored') {
         assert.equal(JSON.parse(tags.workflow).extra.note, 'processing workflow');
         assert.equal(JSON.parse(allTags.workflow_original).extra.note, 'preserve me');
       } else assert.equal(JSON.parse(tags.workflow).extra.note, 'preserve me');
     } else {
-      assert.equal(allTags.prompt_original, undefined);
+      assert.equal(tags.prompt, undefined);
       if (fixture.stage === 'restored') assert.equal(JSON.parse(tags.workflow).extra.note, 'processing workflow');
-      else assert.deepEqual(JSON.parse(tags.workflow), {});
+      else assert.equal(tags.workflow, undefined);
     }
     const streams = fixture.probe.streams;
     assert.equal(streams.find((stream) => stream.codec_type === 'video').codec_name, fixture.container === 'mp4' ? 'h264' : 'vp9');

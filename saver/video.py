@@ -3,16 +3,14 @@
 from __future__ import annotations
 
 import json
-import math
 import os
-import re
 import tempfile
 from pathlib import Path
 from typing import Any, Iterable
 
 import av
 
-from .resource_refs import parse_reference, resource_identity
+from .resource_refs import resource_from_identifier, positive_id
 from .image_metadata import parse_parameters
 
 
@@ -66,23 +64,13 @@ def build_video_metadata(
     prompt: dict[str, Any] | None,
     extra_pnginfo: dict[str, Any] | None,
 ) -> dict[str, str]:
-    """Build container tags for Civitai's native ComfyUI video metadata reader.
-
-    ``parameters`` remains the A1111-compatible source of positive/negative
-    prompts, settings, hashes, and Civitai resources. A compact compatibility
-    graph supplies Civitai's native reader with the explicit saver settings.
-    The original execution graph and UI workflow are preserved separately.
-    """
+    """Store A1111 parameters alongside the unmodified ComfyUI graph when enabled."""
     source_tags = getattr(metadata, "source_metadata_tags", None)
     if source_tags is not None:
         tags = dict(source_tags)
-        if "prompt" not in tags and tags.get("parameters"):
-            resources = extract_json_after(tags["parameters"], "Civitai resources:")
-            if resources is None and tags.get("civitaiResources"):
-                resources = json.loads(tags["civitaiResources"])
-            compatibility_prompt = resources_to_prompt_json(metadata, resources)
-            if compatibility_prompt:
-                tags["prompt"] = compatibility_prompt
+        # Older releases stored the real execution graph separately.
+        if "prompt_original" in tags:
+            tags["prompt"] = tags.pop("prompt_original")
         if extra_pnginfo is not None:
             for key, value in extra_pnginfo.items():
                 if key == "workflow":
@@ -94,15 +82,34 @@ def build_video_metadata(
         if prompt is not None:
             tags["prompt_postprocess"] = _json_value(prompt)
         if prompt is None and extra_pnginfo is None:
-            for key in ("workflow_original", "prompt_original", "prompt_postprocess"):
+            for key in ("workflow", "workflow_original", "prompt", "prompt_postprocess"):
                 tags.pop(key, None)
-            tags["workflow"] = "{}"
-        tags.setdefault("workflow", "{}")
         return _check_metadata_size(tags)
 
     tags: dict[str, str] = {}
 
     parameters = getattr(metadata, "a111_params", "") if metadata is not None else ""
+    denoise = getattr(metadata, "denoise", 1.0)
+    if parameters and denoise != 1.0 and "Denoising strength:" not in parameters:
+        parameters += f", Denoising strength: {denoise}"
+    resources = extract_json_after(parameters, "Civitai resources:")
+    if isinstance(resources, list):
+        # One malformed AIR makes Civitai reject the entire parameter block.
+        changed = False
+        for record in resources:
+            if not isinstance(record, dict) or "air" not in record:
+                continue
+            version = positive_id(record.get("modelVersionId"))
+            air = record["air"]
+            parsed = resource_from_identifier(air) if isinstance(air, str) else None
+            if version and (not parsed or "air" not in parsed or parsed["modelVersionId"] != version):
+                del record["air"]
+                changed = True
+        if changed:
+            start = parameters.lower().index("civitai resources:") + len("Civitai resources:")
+            tail = parameters[start:].lstrip()
+            _, end = json.JSONDecoder().raw_decode(tail)
+            parameters = parameters[:start] + " " + _json_value(resources) + tail[end:]
     if parameters:
         tags["parameters"] = parameters
 
@@ -110,18 +117,7 @@ def build_video_metadata(
     for key, value in extra.items():
         tags[str(key)] = _json_value(value)
 
-    resources = extract_json_after(parameters, "Civitai resources:")
-    prompt_json = resources_to_prompt_json(metadata, resources, prompt)
-    if prompt_json:
-        tags["prompt"] = prompt_json
-        # The compatibility graph describes the saved metadata, not the full
-        # execution. Retain the real graph for other readers and diagnostics.
-        if prompt is not None:
-            tags["prompt_original"] = _json_value(prompt)
-        # Civitai also stores these two fields as a JSON object. An explicit
-        # empty workflow keeps that object valid when workflow saving is off.
-        tags.setdefault("workflow", "{}")
-    elif prompt is not None:
+    if prompt is not None:
         tags["prompt"] = _json_value(prompt)
 
     if resources is not None:
@@ -151,10 +147,9 @@ def _check_metadata_size(tags: dict[str, str]) -> dict[str, str]:
     return tags
 
 
-def update_edited_generation_tags(original, edited, parameters_before, removed_settings, removed_resources):
+def update_edited_generation_tags(original, edited):
     """Synchronize the text and Civitai-facing tags, keeping the source workflow and original prompt."""
     tags = dict(original.source_metadata_tags)
-    previous = parse_parameters(parameters_before)[2]
     current = parse_parameters(edited.a111_params)[2]
     records = current.get("Civitai resources", [])
     records = records if isinstance(records, list) else []
@@ -162,10 +157,8 @@ def update_edited_generation_tags(original, edited, parameters_before, removed_s
         tags["parameters"] = edited.a111_params
     else:
         tags.pop("parameters", None)
-    if records:
-        tags["civitaiResources"] = _json_value(records)
-    else:
-        tags.pop("civitaiResources", None)
+    # An explicit empty list prevents rediscovery of removed graph resources.
+    tags["civitaiResources"] = _json_value(records)
     extra = json.loads(tags.get("extraMetadata") or "{}")
     if isinstance(extra, dict):
         if records:
@@ -177,207 +170,7 @@ def update_edited_generation_tags(original, edited, parameters_before, removed_s
         else:
             tags.pop("extraMetadata", None)
 
-    old_prompt = json.loads(tags.get("prompt") or "{}")
-    if old_prompt:
-        tags.setdefault("prompt_original", tags["prompt"])
-    old_hashes, new_hashes = previous.get("Hashes"), current.get("Hashes")
-    removed_names = {_filename_key(name) for name in removed_resources}
-    if isinstance(old_hashes, dict):
-        remaining = {str(value).casefold() for value in new_hashes.values()} if isinstance(new_hashes, dict) else set()
-        removed_names.update(_filename_key(name.split(":", 1)[-1]) for name, value in old_hashes.items()
-                             if str(value).casefold() not in remaining)
-
-    fallback_nodes = {}
-    for index, node in enumerate(_source_resource_nodes(old_prompt if isinstance(old_prompt, dict) else {})):
-        inputs = node["inputs"]
-        filename = next(iter(inputs.values()))
-        if (filename.lower().startswith(("urn:air:", "civitai:")) or _filename_key(filename) in removed_names
-                or (_resource_node_kind(inputs) == "model" and edited.modelname != original.modelname)):
-            continue
-        fallback_nodes[str(index)] = node
-
-    graph = json.loads(resources_to_prompt_json(edited, records, fallback_nodes))
-    removed = {key.casefold() for key in removed_settings}
-    original_sampler = next((node["inputs"] for node in old_prompt.values()
-                             if isinstance(node, dict) and node.get("class_type") == "KSampler"
-                             and isinstance(node.get("inputs"), dict)), None) if isinstance(old_prompt, dict) else None
-    sampler = next(node["inputs"] for node in graph.values() if node["class_type"] == "KSampler")
-    for key, field in (("Steps", "steps"), ("Seed", "seed"), ("CFG scale", "cfg"),
-                       ("Sampler", "sampler_name"), ("Size", "latent_image"),
-                       ("Denoising strength", "denoise"), ("Schedule type", "scheduler")):
-        if key not in current and (key.casefold() in removed or
-                                   (original_sampler is not None and field not in original_sampler and key not in previous)):
-            sampler.pop(field, None)
-    tags["prompt"] = _json_value(graph)
-    return tags
-
-def _source_resource_nodes(prompt: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """Keep recognizable resource filenames when Civitai lookup data is absent."""
-    fields = {
-        "CheckpointLoader": "ckpt_name", "CheckpointLoaderSimple": "ckpt_name",
-        "CheckpointLoader|pysssss": "ckpt_name", "CheckpointLoaderSimple|pysssss": "ckpt_name",
-        "UNETLoader": "unet_name", "UnetLoaderGGUF": "unet_name",
-        "LoraLoader": "lora_name", "LoraLoaderModelOnly": "lora_name",
-        "LoraLoader|pysssss": "lora_name", "LoraLoaderModelOnly|pysssss": "lora_name",
-        "VAELoader": "vae_name", "UpscaleModelLoader": "model_name",
-        "ControlNetLoader": "control_net_name",
-    }
-    result = []
-    for node in (prompt or {}).values():
-        if not isinstance(node, dict) or node.get("class_type") not in fields:
-            continue
-        inputs = node.get("inputs")
-        if not isinstance(inputs, dict):
-            continue
-        key = fields[node["class_type"]]
-        # A filename supplied by another node is left in prompt_original;
-        # copying that link alone would point into the compatibility graph.
-        if not isinstance(inputs.get(key), str) or not inputs[key]:
-            continue
-        kept = {key: inputs[key]}
-        for strength in ("strength_model", "strength_clip"):
-            value = inputs.get(strength)
-            if isinstance(value, (int, float)) and math.isfinite(value):
-                kept[strength] = value
-        result.append({"class_type": node["class_type"], "inputs": kept})
-    return result
-
-
-def _resource_node_kind(inputs: dict[str, Any]) -> str:
-    """Group source filename controls without guessing a model from list order."""
-    for key, kind in (("unet_name", "model"), ("ckpt_name", "model"),
-                      ("lora_name", "lora"), ("vae_name", "vae"), ("model_name", "upscaler")):
-        if key in inputs:
-            return kind
-    return "controlnet"
-
-
-def _filename_key(name: str) -> str:
-    """Compare local resource filenames with the stem names in A1111 hashes."""
-    path = Path(name.replace("\\", "/"))
-    return (path.stem if path.suffix.lower() in {".safetensors", ".ckpt", ".pt", ".bin", ".gguf"} else path.name).casefold()
-
-
-def resources_to_prompt_json(
-    metadata: Any | None,
-    resources: list[dict[str, Any]] | None,
-    prompt: dict[str, Any] | None = None,
-) -> str | None:
-    """Describe saver settings as nodes understood by Civitai's graph parser.
-
-    This is a metadata compatibility graph, not a runnable replacement for the
-    saved UI workflow. Explicit resource IDs take priority; recognizable source
-    filenames are retained for kinds without a resolved resource.
-    """
-    if (not isinstance(getattr(metadata, "positive", None), str)
-            or not isinstance(getattr(metadata, "negative", None), str)):
-        return None
-
-    graph: dict[str, Any] = {}
-
-    def add_node(class_type: str, inputs: dict[str, Any]) -> list[Any]:
-        node_id = str(len(graph) + 1)
-        graph[node_id] = {"class_type": class_type, "inputs": inputs}
-        return [node_id, 0]
-
-    modelname = getattr(metadata, "modelname", "")
-    local_model = modelname.strip() if isinstance(modelname, str) else ""
-    if local_model.lower().startswith(("urn:air:", "civitai:")):
-        local_model = ""
-    local_model = Path(local_model.replace("\\", "/")).name
-    model_ref = None
-    resolved_kinds = set()
-    seen = set()
-    for resource in resources if isinstance(resources, list) else []:
-        if not isinstance(resource, dict):
-            continue
-        identity = resource_identity(resource)
-        if not identity or identity[0] in seen:
-            continue
-        air, kind = identity
-        seen.add(air)
-        is_model = kind in {"checkpoint", "unet", "diffusionmodel", "model"}
-        if is_model:
-            if "model" not in resolved_kinds and local_model.lower() not in {"", "..", "unknown", "none"}:
-                # Civitai displays the first model and uses its local name to recognize an external upload.
-                # Keep the separate AIR below so the same checkpoint version is still linked.
-                add_node("UNETLoader", {"unet_name": local_model})
-            model_ref = add_node("UNETLoader", {"unet_name": air})
-        else:
-            weight = resource.get("weight", 1.0)
-            if not isinstance(weight, (int, float)) or not math.isfinite(weight):
-                weight = 1.0
-            inputs = {"lora_name": air, "strength_model": weight}
-            if model_ref:
-                inputs["model"] = model_ref
-            # This recognized loader is a carrier for auxiliary AIRs too.
-            # Civitai uses the AIR's real type, not the loader's LoRA label.
-            reference = add_node("LoraLoaderModelOnly", inputs)
-            if kind in {"lora", "lycoris", "locon"}:
-                model_ref = reference
-        resolved_kinds.add("model" if is_model else "lora" if kind in {"lora", "lycoris", "locon"} else kind)
-
-    for node in _source_resource_nodes(prompt):
-        inputs = node["inputs"]
-        kind = _resource_node_kind(inputs)
-        if kind in resolved_kinds:
-            continue
-        reference = add_node(node["class_type"], inputs)
-        if kind in {"model", "lora"}:
-            model_ref = reference
-
-    # A saver can have metadata without an embedded workflow. Retain its model
-    # filename even when Civitai downloads were disabled or the lookup failed.
-    has_model = any("unet_name" in node["inputs"] or "ckpt_name" in node["inputs"] for node in graph.values())
-    if not has_model and isinstance(modelname, str) and modelname and modelname.lower() not in {"unknown", "none"}:
-        model_ref = add_node("UNETLoader", {"unet_name": modelname})
-
-    # Hash entries are unresolved resources when lookups were attempted, or
-    # the complete local list when downloads were disabled. Their LoRA names
-    # remain useful even if no original graph was embedded.
-    hashes = extract_json_after(getattr(metadata, "a111_params", ""), "Hashes:")
-    references = extract_json_after(getattr(metadata, "a111_params", ""), "Resource references:")
-    hash_weights = {}
-    for entry in references if isinstance(references, list) else []:
-        parsed = parse_reference(entry) if isinstance(entry, str) else None
-        if parsed and parsed[1] is not None:
-            hash_weights[parsed[2].lower()] = parsed[1]
-    weighted_names = {_filename_key(name.split(":", 1)[1]): hash_weights[str(value).lower()]
-                      for name, value in hashes.items() if isinstance(name, str) and name.lower().startswith("lora:")
-                      and str(value).lower() in hash_weights} if isinstance(hashes, dict) else {}
-    for node in graph.values():
-        filename = node["inputs"].get("lora_name")
-        if isinstance(filename, str) and _filename_key(filename) in weighted_names:
-            node["inputs"]["strength_model"] = weighted_names[_filename_key(filename)]
-    lora_names = {
-        _filename_key(node["inputs"]["lora_name"])
-        for node in graph.values() if "lora_name" in node["inputs"]
-    }
-    for name in hashes if isinstance(hashes, dict) else []:
-        if not isinstance(name, str) or not name.lower().startswith("lora:"):
-            continue
-        filename = name.split(":", 1)[1]
-        if not filename or _filename_key(filename) in lora_names:
-            continue
-        lora_names.add(_filename_key(filename))
-        inputs = {"lora_name": filename, "strength_model": hash_weights.get(str(hashes[name]).lower(), 1.0)}
-        if model_ref:
-            inputs["model"] = model_ref
-        model_ref = add_node("LoraLoaderModelOnly", inputs)
-
-    positive = add_node("CLIPTextEncode", {"text": metadata.positive.strip()})
-    negative = add_node("CLIPTextEncode", {"text": metadata.negative.strip()})
-    latent = add_node("EmptyLatentImage", {"width": getattr(metadata, "width", 512), "height": getattr(metadata, "height", 512)})
-    inputs = {
-        "positive": positive, "negative": negative, "latent_image": latent,
-        "seed": getattr(metadata, "seed", 0), "steps": getattr(metadata, "steps", 20),
-        "cfg": getattr(metadata, "cfg", 7.0), "sampler_name": getattr(metadata, "sampler_name", "euler"),
-        "scheduler": getattr(metadata, "scheduler_name", "normal"), "denoise": getattr(metadata, "denoise", 1.0),
-    }
-    if model_ref:
-        inputs["model"] = model_ref
-    add_node("KSampler", inputs)
-    return _json_value(graph)
+    return _check_metadata_size(tags)
 
 
 def _output_path(source: Path, suffix: str, overwrite: bool) -> Path:

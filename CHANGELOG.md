@@ -1,3 +1,11 @@
+# v1.29.4
+
+## Changed
+
+- Native ComfyUI and VideoHelperSuite saves now use A1111 `parameters` for prompts, generation settings, hashes, and resolved resource IDs and weights. Civitai can read these directly from MP4 and WebM files thanks to [Civitai #3307](https://github.com/civitai/civitai/pull/3307) by [@r-vage](https://github.com/r-vage). We removed the synthetic ComfyUI graph that previously carried this information.
+- With workflow embedding enabled, `prompt` now contains the actual ComfyUI execution graph. [Civitai media-metadata #3](https://github.com/civitai/media-metadata/pull/3) by [@bkdiehl](https://github.com/bkdiehl) keeps uploaded ComfyUI graphs labeled as ComfyUI. With embedding disabled, the saver omits the graph and workflow while keeping generation metadata.
+- **Edit Metadata** updates settings and resource weights without rewriting the original graph. Removed resources stay out of the resource list when you reload the video.
+
 # v1.29.3
 
 ## Added

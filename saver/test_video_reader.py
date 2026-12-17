@@ -15,7 +15,7 @@ from .resource_refs import parse_reference, resource_from_identifier
 
 PARAMETERS = ('ABCD landscape, "morning"\nsecond line\nNegative prompt: blurry\nnoisy\n'
               'Steps: 24, Sampler: DPM++ 2M Karras, Schedule type: karras, CFG scale: 5.5, '
-              'Seed: 18446744073709551614, Size: 832x480, Clip skip: 2, Model: original, '
+              'Seed: 18446744073709551614, Size: 832x480, Clip skip: 2, Denoising strength: 0.75, Model: original, '
               'Hashes: {"model":"ABCDEF1234","LORA:style":"123456ABCD"}, '
               'Civitai resources: [{"modelVersionId":123,"type":"checkpoint"},{"modelVersionId":456,"type":"lora","weight":0.6}]')
 WORKFLOW = {"nodes": [{"id": 99, "type": "OriginalVideoGeneration"}], "extra": {"note": "source workflow"}}
@@ -40,7 +40,7 @@ def test_reader_recovers_exact_parameters_without_rehashing_models():
     assert fields["steps"] == 24
     assert fields["cfg"] == 5.5
     assert (fields["width"], fields["height"]) == (832, 480)
-    assert fields["sampler_name"] == "dpmpp_2m"
+    assert fields["sampler_name"] == "DPM++ 2M Karras"
     assert fields["scheduler_name"] == "karras"
     assert fields["denoise"] == 0.75
     assert fields["clip_skip"] == 2
@@ -57,10 +57,8 @@ def test_graph_only_metadata_remains_graph_only_and_preserves_resource_ids():
     tags = source_tags()
     del tags["parameters"]
     fields = metadata_fields(tags, 16, 16)
-    assert fields["positive"].startswith("ABCD")
-    assert fields["negative"] == "blurry\nnoisy"
-    assert fields["steps"] == 24
-    assert fields["seed"] == 18446744073709551614
+    assert fields["positive"] == fields["negative"] == ""
+    assert {r["modelVersionId"] for r in json.loads(tags["civitaiResources"])} == {123, 456}
     restored = build_video_metadata(SimpleNamespace(**fields), {"1": {"class_type": "UpscaleVideo"}}, {"workflow": PROCESSING})
     assert restored["prompt"] == tags["prompt"]
     assert restored["civitaiResources"] == tags["civitaiResources"]
@@ -73,7 +71,7 @@ def test_resaving_preserves_generation_and_both_workflows_without_mutation():
     metadata = SimpleNamespace(**metadata_fields(tags, 16, 16))
     processing_prompt = {"1": {"class_type": "UpscaleVideo", "inputs": {"seed": 999}}}
     restored = build_video_metadata(metadata, processing_prompt, {"workflow": PROCESSING})
-    for key in ("parameters", "prompt", "prompt_original", "civitaiResources", "extraMetadata"):
+    for key in ("parameters", "prompt", "civitaiResources", "extraMetadata"):
         assert restored[key] == original[key]
     assert json.loads(restored["workflow"]) == PROCESSING
     assert json.loads(restored["workflow_original"]) == WORKFLOW
@@ -95,22 +93,21 @@ def test_workflow_saving_off_retains_generation_but_removes_workflow_history():
     metadata = SimpleNamespace(**metadata_fields(source_tags(), 16, 16))
     restored = build_video_metadata(metadata, None, None)
     assert restored["parameters"] == PARAMETERS
-    assert restored["prompt"] == metadata.source_metadata_tags["prompt"]
-    assert restored["workflow"] == "{}"
+    assert "prompt" not in restored
+    assert "workflow" not in restored
     assert "prompt_original" not in restored
     assert "workflow_original" not in restored
     assert "prompt_postprocess" not in restored
 
 
-def test_parameter_only_video_can_get_a_native_compatibility_graph():
+def test_parameter_only_video_stays_parameter_only():
     fields = metadata_fields({"parameters": PARAMETERS}, 16, 16)
     # The node converts display sampler names with the existing sampler map.
     fields["sampler_name"] = "dpmpp_2m"
     restored = build_video_metadata(SimpleNamespace(**fields), {}, {"workflow": PROCESSING})
-    graph = json.loads(restored["prompt"])
+    assert "prompt" not in restored
     assert restored["parameters"] == PARAMETERS
-    assert any("@123" in str(node["inputs"]) for node in graph.values())
-    assert any("@456" in str(node["inputs"]) for node in graph.values())
+    assert json.loads(restored["workflow"]) == PROCESSING
 
 
 @pytest.mark.parametrize("extension,video_codec,audio_codec", [("mp4", "libx264", "aac"), ("webm", "libvpx-vp9", "libopus")])

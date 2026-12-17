@@ -105,9 +105,9 @@ async def main():
                 "2": {"class_type": "Metadata Test Sink", "inputs": {"metadata": ["1", 2]}},
             }
             for attempt in range(2):
-                await runner.execute_async(prompt, f"negative-{file}-{attempt}",
+                run = await runner.execute_async(prompt, f"negative-{file}-{attempt}",
                                            {"client_id": server.client_id}, ["2"])
-                assert runner.success, runner.status_messages
+                assert (run or runner).success, (run or runner).status_messages
                 assert MetadataSink.called == 0
                 assert not any(event == "execution_error" for event, _ in server.events), server.events
                 warnings = [data for event, data in server.events
@@ -140,8 +140,8 @@ async def main():
                                           cache_args={"ram": 0, "ram_inactive": 0})
         valid, error, outputs, invalid_nodes = await execution.validate_prompt("linked-video", linked_prompt, None)
         assert valid and not invalid_nodes, (error, invalid_nodes)
-        await runner.execute_async(linked_prompt, "linked-video", {"client_id": server.client_id}, outputs)
-        assert runner.success, runner.status_messages
+        run = await runner.execute_async(linked_prompt, "linked-video", {"client_id": server.client_id}, outputs)
+        assert (run or runner).success, (run or runner).status_messages
         assert MetadataSink.called == 1
         assert Path(MetadataSink.last_video.get_stream_source()).resolve() == Path(source).resolve()
         recovered = MetadataSink.last_metadata
@@ -195,8 +195,8 @@ async def main():
             assert (metadata.positive, metadata.negative, metadata.seed) == ("Edited in place", "", 88)
             records = {item["modelVersionId"]: item for item in module.read_resource_records(tags)}
             assert set(records) == {101, 103} and records[103]["weight"] == 0.8
-            assert "@102" not in tags["prompt"]
-            assert json.loads(tags["prompt_original"]) == original_prompt
+            assert "prompt_original" not in tags
+            assert json.loads(tags["prompt"]) == original_prompt
         print(json.dumps({"comfy_root": str(COMFY_ROOT), "removed_readers": 2, "execution": results, "linked_video": True,
                           "resource_export_append_and_resave": {"native": True, "vhs": True, "resource_ids": [101, 102, 103]},
                           "edited_metadata_resave": {"native": True, "vhs": True, "resource_ids": [101, 103]}}))

@@ -87,9 +87,10 @@ def read_resource_records(tags: dict[str, str]) -> list[dict[str, Any]]:
     resources = extract_json_after(parameters, "Civitai resources:")
     if resources is None:
         resources = _json_object(tags.get("civitaiResources", ""), "civitaiResources")
-    if not resources:
+    if not isinstance(resources, list):
         extra = _json_object(tags.get("extraMetadata", ""), "extraMetadata")
-        resources = extra.get("civitaiResources", []) if isinstance(extra, dict) else []
+        resources = extra.get("civitaiResources") if isinstance(extra, dict) else None
+    explicit_resources = isinstance(resources, list)
     resources = [record.copy() for record in resources if isinstance(record, dict)] if isinstance(resources, list) else []
     references = extract_json_after(parameters, "Resource references:")
     for entry in references if isinstance(references, list) else []:
@@ -114,6 +115,8 @@ def read_resource_records(tags: dict[str, str]) -> list[dict[str, Any]]:
             if not isinstance(filename, str):
                 continue
             resource = resource_from_identifier(filename)
+            if resource and explicit_resources:
+                continue
             if resource is None and key == "lora_name" and isinstance(hashes, dict):
                 stem = os.path.splitext(os.path.basename(filename.replace("\\", "/")))[0].casefold()
                 hash_name = next((name for name in hashes if isinstance(name, str) and name.lower().startswith("lora:")
@@ -204,8 +207,8 @@ def metadata_fields(tags: dict[str, str], width: int, height: int) -> dict[str, 
         seed=number("Seed", "seed", inputs.get("noise_seed", 0), integer=True),
         steps=number("Steps", "steps", 20, integer=True),
         cfg=number("CFG scale", "cfg", 7.0),
-        sampler_name=inputs.get("sampler_name", settings.get("Sampler", "")),
-        scheduler_name=inputs.get("scheduler", settings.get("Schedule type", settings.get("Scheduler", "normal"))),
+        sampler_name=settings.get("Sampler", inputs.get("sampler_name", "")),
+        scheduler_name=settings.get("Schedule type", settings.get("Scheduler", inputs.get("scheduler", "normal"))),
         denoise=number("Denoising strength", "denoise", 1.0),
         clip_skip=number("Clip skip", "clip_skip", 0, integer=True),
         custom="", additional_hashes="", ckpt_path="",

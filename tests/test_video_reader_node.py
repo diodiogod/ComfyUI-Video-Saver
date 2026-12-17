@@ -164,11 +164,11 @@ def test_edit_video_preview_and_remux_update_all_resource_tags(reader_module, so
     tags, width, height = read_video_tags(output)
     reloaded = metadata_from_tags(tags, width, height)
     assert reloaded.positive == "Edited video" and reloaded.seed == 99
-    assert "@102" not in tags["prompt"]
+    assert "prompt_original" not in tags
     assert [(r["modelVersionId"], r["weight"]) for r in read_resource_records(tags)] == [(103, 0.8)]
     assert json.loads(tags["civitaiResources"]) == json.loads(tags["extraMetadata"])["civitaiResources"]
     assert json.loads(tags["extraMetadata"])["note"] == "keep me"
-    assert json.loads(tags["prompt_original"]) == original_prompt
+    assert json.loads(tags["prompt"]) == original_prompt
     assert json.loads(tags["workflow_original"]) == original_workflow
     assert json.loads(tags["workflow"]) == processing_workflow
     assert original.a111_params == PARAMETERS

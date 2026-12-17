@@ -154,7 +154,7 @@ class EditMetadata:
 
         result = dataclasses.replace(metadata, **fields)
         if metadata.source_metadata_tags and result != metadata:
-            result.source_metadata_tags = update_edited_generation_tags(metadata, result, parameters, remove, resources)
+            result.source_metadata_tags = update_edited_generation_tags(metadata, result)
         return (result,)
 
 

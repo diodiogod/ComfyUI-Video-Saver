@@ -19,7 +19,7 @@ You can also add LoRAs to the prompt in \<lora:name:weight\> format, which would
 
 ## Video metadata
 
-The video nodes preserve the same positive/negative prompts, settings, model and LoRA hashes, and Civitai resource list used by the image saver. Civitai now reads ComfyUI metadata natively from MP4 and WebM uploads ([Civitai PR #5147](https://github.com/civitai/civitai/pull/5147)). Videos saved with this version can use that native upload flow.
+The video nodes preserve the same positive/negative prompts, settings, model and LoRA hashes, and Civitai resource list used by the image saver. Civitai reads A1111 parameters and extra metadata directly from MP4 and WebM ([PR #3307](https://github.com/civitai/civitai/pull/3307)).
 
 To use native Civitai detection:
 
@@ -32,13 +32,13 @@ For native ComfyUI video workflows, use `Image Saver — Save Native Video (VIDE
 
 For VideoHelperSuite, keep `save_metadata` enabled on `Video Combine`, then connect its `VHS_FILENAMES` output to `Image Saver — Add Metadata to VHS Video` and connect `Image Saver Metadata` to `metadata`. It enriches the files already written by VHS and creates a suffixed MP4/WebM copy by default, preserving the original and all existing video/audio streams. Upload that enriched copy to Civitai for native metadata detection.
 
-Both paths write a compact ComfyUI compatibility graph to `prompt`, built from the explicit Image Saver Metadata inputs. Civitai reads this graph to recover positive/negative prompts, seed, steps, sampler, scheduler, guidance, dimensions, and resolved resource versions. This graph describes the saved metadata; the original UI workflow remains the workflow to load in ComfyUI.
+Both video savers write prompts, settings, hashes, and resolved resource versions in the A1111 `parameters` tag. Civitai can read these even when workflow embedding is off.
 
 Both paths add metadata using PyAV, already included with ComfyUI, without re-encoding video or audio. This metadata step requires no separate FFmpeg executable or `imageio-ffmpeg` installation. VideoHelperSuite still needs its own encoding dependencies.
 
-Keep `download_civitai_data` enabled on Image Saver Metadata to include resolved model-version IDs for native resource attribution. Existing AIR identifiers and version-ID-only records are supported. When lookup data is unavailable or disabled, recognizable model and LoRA filenames are retained, but native resource linking is not guaranteed from filenames alone.
+Keep `download_civitai_data` enabled on Image Saver Metadata to include resolved model-version IDs for native resource attribution. Existing AIR identifiers and version-ID-only records are supported. With lookups disabled, the saver retains available hashes and resource references. Civitai may not link those resources automatically.
 
-With workflow embedding enabled, the original UI workflow stays in `workflow` and the unmodified execution graph is retained in `prompt_original`. With it disabled, the video still contains the small compatibility graph, but not the original workflow/execution graph. A1111 `parameters`, hashes, `civitaiResources`, and `extraMetadata` are retained for other readers.
+With workflow embedding enabled, `prompt` contains the actual ComfyUI execution graph and `workflow` contains the UI workflow. With embedding disabled, both are omitted. The saver includes `civitaiResources` and `extraMetadata` when resources are available.
 
 The companion [Civitai Video Metadata Assistant](https://github.com/diodiogod/Civitai-Video-Metadata-Assistant) is an optional fallback for older videos, hash-based resource recovery, or metadata Civitai misses. Try the native upload with the extension disabled first; a browser extension is no longer required for the supported native path. Existing videos are not rewritten by updating this node pack.
 
@@ -60,7 +60,7 @@ To inspect or wire individual values, connect `METADATA` to **Expand Image Saver
 
 Insert **Edit Metadata** between a loader or reader and the saver. The editor returns `METADATA` for **Image Saver Simple**, **Save Native Video**, or **Add Metadata to VHS Video**. Use `[original]` to keep text, `[original], more detail` to append, or enter new text to replace it. Numeric and sampler settings change when connected. Use the checklists to remove settings or resource attribution. Connect a STRING to `additional_hashes` to merge resource references. Matching references retain their saved weight unless you supply a new one.
 
-The editor previews file-backed image and video sources and chains of editors before execution. Computed inputs require a run. Disconnecting the metadata path clears the preview. For videos, the saver writes the edited settings and resource list into both the parameters and the graph Civitai reads. To preserve a video that carries only a ComfyUI graph, connect the reader directly to the saver. For workflow-only images, the loader displays any recovered settings and leaves the A1111 parameter text empty.
+The editor previews file-backed image and video sources and chains of editors before execution. Computed inputs require a run. Disconnecting the metadata path clears the preview. For videos, the saver writes the edited settings and resource list to the generation metadata and leaves the execution graph unchanged. To preserve a video that carries only a ComfyUI graph, connect the reader directly to the saver. For workflow-only images, the loader displays any recovered settings and leaves the A1111 parameter text empty.
 
 Try the [image metadata editor example](./examples/README.md#image-metadata-editor) or the [video metadata editor example](./example_workflows/README.md#edit-video-metadata).
 
@@ -82,9 +82,9 @@ Weighted hashes that cannot be resolved are retained in a `Resource references` 
 
 This path carries resource attribution into the new metadata. Use the original complete `METADATA` connection instead when you want to preserve the source generation metadata unchanged, including its prompt and workflow history.
 
-With `embed_workflow` enabled on the saver, the current processing workflow is saved in `workflow`, the original generation workflow is retained in `workflow_original`, and the processing execution graph is stored separately in `prompt_postprocess`. A direct connection preserves the source generation tags. When using Edit Metadata, the saver writes the edited `prompt` and resource records and keeps the original execution graph in `prompt_original`. Disabling workflow embedding omits the workflow history while retaining generation metadata.
+With `embed_workflow` enabled on the saver, the current processing workflow is saved in `workflow`, the original generation workflow is retained in `workflow_original`, and the processing execution graph is stored separately in `prompt_postprocess`. A direct connection preserves the source generation tags. Edits update the parameters and resource tags while preserving the generation graph in `prompt`. Disabling workflow embedding omits graphs and workflows, including history.
 
-Individual field extraction supports A1111 parameters and standard ComfyUI sampler/conditioning graphs, including this pack's Civitai compatibility graph. Unsupported custom graphs are still preserved, but individual values may be unavailable and use the saver defaults. Metadata stripped from a source file cannot be recovered.
+Individual field extraction supports A1111 parameters and standard ComfyUI sampler/conditioning graphs. Unsupported custom graphs are still preserved, but individual values may be unavailable and use the saver defaults. Metadata stripped from a source file cannot be recovered.
 
 If a valid file contains no generation metadata, the reader shows a warning popup and blocks its dependent branch without a traceback or invented metadata. Reload ComfyUI's page after updating to load the notification extension. Corrupt files and invalid metadata still report normal errors.
 
