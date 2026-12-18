@@ -1,3 +1,9 @@
+# Unreleased
+
+## Fixed
+
+- Fixed copy suffixes for filenames that end with a number (e.g. `%seed`, `%counter`) or that are the start of another file's name: a second `img_1234` is now saved as `img_1234_01` instead of `img_1234_1235`, and a new name like `img_12` is no longer given a suffix just because `img_123` exists ([upstream #149](https://github.com/alexopus/ComfyUI-Image-Saver/pull/149)).
+
 # v1.29.4
 
 ## Changed
@@ -8,14 +14,16 @@
 
 # v1.29.3
 
+Includes changes from [ComfyUI Image Saver](https://github.com/alexopus/ComfyUI-Image-Saver) [v1.29.0](https://github.com/alexopus/ComfyUI-Image-Saver/commit/47bb2586419a67725987fae2ed0f00bd5434d80f).
+
 ## Added
 
-- Upstream Image Saver v1.29.0 adds optional lossless JPEG XL output and embedded workflow recovery. Install `pillow-jxl-plugin` to enable saving JXL files.
-- **Get Model Name (Image Saver)** reads the filename attached by Image Saver loaders.
+- Added optional lossless JPEG XL output and embedded workflow recovery. Install `pillow-jxl-plugin` to enable saving JXL files. [PR #148](https://github.com/alexopus/ComfyUI-Image-Saver/pull/148) by [@sJrx233S7UMo](https://github.com/sJrx233S7UMo).
+- **Get Model Name (Image Saver)** reads the filename attached by Image Saver loaders. [PR #145](https://github.com/alexopus/ComfyUI-Image-Saver/pull/145) by [@alexopus](https://github.com/alexopus).
 
 ## Changed
 
-- When the attachment is missing, the getter tries the recorded source path from ComfyUI's stock loaders. Existing **Get Model Filename** workflows use the same lookup.
+- When the attachment is missing, the getter tries the recorded source path from ComfyUI's stock loaders. Existing **Get Model Filename** workflows use the same lookup. [Fallback discussion on #145](https://github.com/alexopus/ComfyUI-Image-Saver/pull/145#issuecomment-7081265122).
 
 # v1.29.2
 
